@@ -2829,6 +2829,11 @@ internal sealed class EcmaAccelerator
         // RareCharMinFalseHitGap units of its probe's start ends the pre-pass. Each probe is a call and a verification,
         // which cost about what the multi-character scan covers in that distance; /abcdefghij/ over random letters, where
         // j is one unit in 25, otherwise made eight probes (100 ns) before the scan that answered.
+        // A pre-pass that ends at its first probe gives the multi-character scan the caller's start back, at the cost
+        // of reading again the units its probe covered (fewer than RareCharMinFalseHitGap plus the rare character's
+        // offset). Where a vectorized scan starts decides how its loads fall on cache lines, which moved that scan by up
+        // to 10% over 64 KiB on x64; starting where the caller does starts where .NET Regex's own scan does. Resuming
+        // past the probe's hit instead left /abcdefghij/.test 7% behind .NET's compiled Regex in Jint.
         if (_hasRareLiteralChar && !_hasStartAnchor && !_hasEndAnchor && maxStartPos - searchPos >= 64)
         {
             var rareChar = _literalRareChar;
@@ -2858,7 +2863,17 @@ internal sealed class EcmaAccelerator
                     return CompleteLiteralMatch(pos, end, operation, groups, out match);
                 }
                 searchPos = pos + 1;
-                if (rel < RareCharMinFalseHitGap || ++falsePositives >= 8)
+                if (rel < RareCharMinFalseHitGap)
+                {
+                    if (falsePositives == 0)
+                    {
+                        searchPos = startAt;
+                    }
+
+                    break;
+                }
+
+                if (++falsePositives >= 8)
                 {
                     break;
                 }
