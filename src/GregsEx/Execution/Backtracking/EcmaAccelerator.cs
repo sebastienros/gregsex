@@ -376,25 +376,39 @@ internal sealed class EcmaFastSet
     // The first line terminator. Every one of them is outside 0x0E..0x2027, and an IndexOfAnyExceptInRange for that
     // range runs as fast as IndexOf(char) - twice the speed of a four-value IndexOfAny - so it finds the candidates
     // and each is checked; a span with many units outside the range (tabs, CJK) falls back to the exact search.
+    // On x64 the BCL packs two vectors of units into one of bytes only when both bounds are in 1..254, so the search
+    // starts over 0x0E..0xFE there, twice the units per vector (/a.*a/ over 64 KiB of letters: the .* run took twice
+    // IndexOf('\n'), which .NET Regex scans it with); the first unit from 0xFF to 0x2027 widens it to 0x0E..0x2027.
+    // Arm64 has no packed search, and starts wide.
     internal static int IndexOfLineTerminator(ReadOnlySpan<char> span, SearchValues<char> lineTerminators)
     {
 #if NET8_0_OR_GREATER
         var offset = 0;
-        for (var falseHits = 0; falseHits < 8; falseHits++)
+        var high = System.Runtime.Intrinsics.X86.Sse2.IsSupported ? '\u00fe' : '\u2027';
+        for (var falseHits = 0; falseHits < 8;)
         {
-            var rel = span.Slice(offset).IndexOfAnyExceptInRange('\u000E', '\u2027');
+            var rel = span.Slice(offset).IndexOfAnyExceptInRange('\u000E', high);
             if (rel < 0)
             {
                 return -1;
             }
 
             var index = offset + rel;
-            if (span[index] is '\n' or '\r' or '\u2028' or '\u2029')
+            var unit = span[index];
+            if (unit is '\n' or '\r' or '\u2028' or '\u2029')
             {
                 return index;
             }
 
             offset = index + 1;
+            if (unit > high && unit < '\u2028')
+            {
+                high = '\u2027';
+            }
+            else
+            {
+                falseHits++;
+            }
         }
 
         var tail = span.Slice(offset).IndexOfAny(lineTerminators);
@@ -2796,6 +2810,8 @@ internal sealed class EcmaAccelerator
         return ScanLiteral(input, startAt, operation, ref state, groups, out match);
     }
 
+    private const int RareCharMinFalseHitGap = 256;
+
     // The unanchored literal scan, kept out of ExecuteLiteral: its search lanes inline into a frame of several hundred
     // bytes the method zeroes on entry, which every anchored or sticky literal search paid before failing at its one
     // position (/^aaaaaaaaaa/ took 20 ns, most of it that prologue).
@@ -2809,6 +2825,10 @@ internal sealed class EcmaAccelerator
         var litLen = lit.Length;
         var searchPos = startAt;
         var maxStartPos = input.Length - litLen;
+        // The rare character is rare in English text, not necessarily in this subject: a false hit within
+        // RareCharMinFalseHitGap units of its probe's start ends the pre-pass. Each probe is a call and a verification,
+        // which cost about what the multi-character scan covers in that distance; /abcdefghij/ over random letters, where
+        // j is one unit in 25, otherwise made eight probes (100 ns) before the scan that answered.
         if (_hasRareLiteralChar && !_hasStartAnchor && !_hasEndAnchor && maxStartPos - searchPos >= 64)
         {
             var rareChar = _literalRareChar;
@@ -2838,7 +2858,7 @@ internal sealed class EcmaAccelerator
                     return CompleteLiteralMatch(pos, end, operation, groups, out match);
                 }
                 searchPos = pos + 1;
-                if (++falsePositives >= 8)
+                if (rel < RareCharMinFalseHitGap || ++falsePositives >= 8)
                 {
                     break;
                 }
