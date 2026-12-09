@@ -1,4 +1,6 @@
+#if !GREGSEX_NETSTANDARD_ASSET
 using System.Buffers;
+#endif
 using GregsEx.Execution.Backtracking;
 using Xunit;
 
@@ -9,7 +11,10 @@ namespace GregsEx.Tests.Execution.Backtracking;
 // subjects that cross every switch between their tiers.
 public sealed class EcmaScanTests
 {
+#if !GREGSEX_NETSTANDARD_ASSET
+    // The netstandard2.0 asset holds its own polyfilled SearchValues type; there the scans are checked through matching.
     private static readonly SearchValues<char> LineTerminators = SearchValues.Create("\n\r\u2028\u2029");
+#endif
 
     // A unit of each kind the line-terminator search treats differently: plain ASCII and Latin-1 (never a hit), the
     // bounds of the narrow and wide ranges, a tab (a false hit in both), a unit from 0xFF to 0x2027 (widens the narrow
@@ -17,6 +22,7 @@ public sealed class EcmaScanTests
     private static readonly char[] LineUnits =
         ['a', 'z', '\u00E9', '\u000E', '\u00FE', '\t', '\u0000', '\u00FF', '\u2019', '\u2027', '\u202A', '\u4E2D', '\n', '\r', '\u2028', '\u2029'];
 
+#if !GREGSEX_NETSTANDARD_ASSET
     [Theory]
     [InlineData("", -1)]
     [InlineData("abc", -1)]
@@ -44,16 +50,46 @@ public sealed class EcmaScanTests
         for (var round = 0; round < 4000; round++)
         {
             var length = random.Next(0, round % 4 == 0 ? buffer.Length : 300);
-            // Mostly plain letters, with each other kind at a density that varies by round, so subjects cross from the
-            // narrow range to the wide one and to the exact fallback at varied offsets.
-            var density = random.Next(1, 400);
-            for (var i = 0; i < length; i++)
-            {
-                buffer[i] = random.Next(density) == 0 ? LineUnits[random.Next(LineUnits.Length)] : (char)('a' + random.Next(26));
-            }
-
+            FillLine(random, buffer.AsSpan(0, length));
             var span = buffer.AsSpan(0, length);
             Assert.Equal(span.IndexOfAny(LineTerminators), EcmaFastSet.IndexOfLineTerminator(span, LineTerminators));
+        }
+    }
+#endif
+
+    // A . run ends at the first line terminator, which is what the search finds (the accelerated run and the
+    // position matcher both end runs with it).
+    [Fact]
+    public void ADotRunEndsAtTheFirstLineTerminator()
+    {
+        var random = new Random(20261209);
+        Assert.True(EcmaScriptMatcher.TryParse("a.*", new EcmaScriptProfile(EcmaScriptFlags.None), out var matcher, out var diagnostic),
+            diagnostic.ToString());
+        using (matcher)
+        {
+            var groups = new RegexCapture[1];
+            var buffer = new char[4097];
+            for (var round = 0; round < 2000; round++)
+            {
+                var length = random.Next(0, round % 4 == 0 ? buffer.Length - 1 : 300);
+                FillLine(random, buffer.AsSpan(1, length));
+                buffer[0] = 'a';
+                var input = new string(buffer, 0, length + 1);
+                var end = input.AsSpan(1).IndexOfAny("\n\r\u2028\u2029".AsSpan());
+                Assert.Equal(RegexSearchStatus.Match, matcher!.Exec(input, groups, out var range));
+                Assert.Equal(new RegexMatchRange(0, 1 + (end < 0 ? length : end)), range);
+            }
+        }
+    }
+
+    // Mostly plain letters, with each other kind at a density that varies by call, so subjects cross from the narrow
+    // range to the wide one and to the exact fallback at varied offsets.
+    private static void FillLine(Random random, Span<char> line)
+    {
+        var density = random.Next(1, 400);
+        for (var i = 0; i < line.Length; i++)
+        {
+            line[i] = random.Next(density) == 0 ? LineUnits[random.Next(LineUnits.Length)] : (char)('a' + random.Next(26));
         }
     }
 
