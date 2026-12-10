@@ -32,11 +32,14 @@ those of its own search from the offset, with that search's prefilters, work bud
 walk needs them. A pattern using `\K` (whose match starts where it says, even before the offset) and the pattern of a
 scanner that has only one are searched whole instead, and their match waits for the walk to reach its start. A
 compiled pattern is attempted in the walk like any other, by the interpreter: its kernel is a search, which cannot
-stop at the start another pattern wins at, and runs only where the pattern is searched whole. For string-backed input the scanner keeps per string what its walks learned of each pattern (a match further
+stop at the start another pattern wins at, and runs only where the pattern is searched whole. For string-backed input,
+and for a span passed with a nonzero version (`FindNextMatch(span, inputVersion, ...)`, whose caller promises that
+calls with the same version and length search the same characters, as a tokenizer reusing one line buffer does by
+changing the version per line), the scanner keeps per input what its walks learned of each pattern (a match further
 on, starts that cannot match, that none is left) and reuses it from later offsets while it holds, as Onigwrap's
 `OnigRegExp` cache does, except for patterns using `\G`; a call from an earlier offset keeps only the matches found
 from no later than it, and a call that starts just after a high surrogate (inside a character as every other search
-reads it) starts the string over. Other input is searched afresh each call. Warm searches allocate nothing; captures
+reads it) starts the input over. Other input is searched afresh each call. Warm searches allocate nothing; captures
 land in caller or scanner buffers.
 
 Offsets are UTF-16 code units. `startAt` bounds the match start only: look-behind, `\A`, `^` and `\b` see the whole
@@ -132,16 +135,17 @@ work units and before any result, even an immediate one (`Cancelled`, `TimedOut`
 overloads apply the timeout and cancellation to the whole call and the limits to each pattern's search: the attempts
 a call makes of one pattern share one work budget and one failure memo, as that pattern's search from the offset
 would. A pattern that runs out of work counts as no match for the call, as Onigwrap reports the retry-limit error, and
-the walk goes on with the other patterns; nothing stopped is kept. On string-backed input the pattern is searched
-again, from the attempt it stopped in, by the next calls that reach one of its starts; after its third search of the
-string to run out of work it counts as running out of work without being searched, until the string changes or a
-call starts from an earlier offset (a match restarts the count). No pattern is attempted past the winning start, so none can run out of work there:
-`LimitExceededCount` can be lower than if every pattern were searched to the end, and a pattern that would have used
-its retries there stays available for the rest of the string. Once a pattern's failed attempts on one string-backed
-input have done 65,536 work units it is searched whole from then on, whichever offsets the calls start at: one search to
-the end keeps its failure memo for all its attempts, and its result serves the rest of the string. Where a required
-text last occurs is found once per string for all of a scanner's patterns that require it, or once per call for other
-input, which keeps nothing between calls.
+the walk goes on with the other patterns; nothing stopped is kept. On string-backed or versioned input the pattern is
+searched again, from the attempt it stopped in, by the next calls that reach one of its starts; after its third search
+of the input to run out of work it counts as running out of work without being searched, until the input changes or a
+call starts from an earlier offset (a match restarts the count). No pattern is attempted past the winning start, so
+none can run out of work there: `LimitExceededCount` can be lower than if every pattern were searched to the end, and
+a pattern that would have used its retries there stays available for the rest of the input. Once a pattern's failed
+attempts on one string-backed input have done 65,536 work units it is searched whole from then on, whichever offsets
+the calls start at: one search to the end keeps its failure memo for all its attempts, and its result serves the rest
+of the string. A versioned span never switches (in Tint the switch made a 13,858-character TSX line 1.84x slower,
+and no line measured faster). Where a required text last occurs is found once per string or versioned span for all
+of a scanner's patterns that require it, or once per call for other input, which keeps nothing between calls.
 As at Oniguruma's `SubexpCallMaxNestLevel` (20), a call nested 19 deep fails that path and the search goes on.
 
 A search that has done 128 work units, or one unit per 2,048 bits of the memo where that is more (starting the memo

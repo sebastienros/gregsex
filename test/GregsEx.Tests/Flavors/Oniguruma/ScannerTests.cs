@@ -60,25 +60,29 @@ public class ScannerTests
         Assert.Equal(41, scanner.Captures[0].Index);
     }
 
-    [Fact]
-    public void AGiveUpIsSearchedAgainABoundedNumberOfTimes()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AGiveUpIsSearchedAgainABoundedNumberOfTimes(bool versioned)
     {
         // Every offset in the x run exhausts the budget. The first searches after a give-up are fresh; past
-        // GiveUpRetries, later offsets of the string reuse the give-up, even one a fresh search would match from.
+        // GiveUpRetries, later offsets of the string (or of the versioned span) reuse the give-up, even one a fresh
+        // search would match from.
         var options = new OnigurumaCompileOptions(defaultMatchLimits: new RegexMatchLimits(maxWork: 50));
         var scanner = new OnigurumaScanner([OnigurumaPattern.Parse("(x+x+)+(?=a)b|y", RegexProfiles.OnigurumaTextMate, options)]);
         var line = new string('x', 40) + "ay";
+        var buffer = line.ToCharArray();
         for (var offset = 0; offset <= OnigurumaScanner.GiveUpRetries + 2; offset++)
         {
-            Assert.False(scanner.FindNextMatch(line, offset, out _));
+            Assert.False(versioned ? scanner.FindNextMatch(buffer, 1, offset, out _) : scanner.FindNextMatch(line, offset, out _));
         }
-        Assert.False(scanner.FindNextMatch(line, 41, out _));
+        Assert.False(versioned ? scanner.FindNextMatch(buffer, 1, 41, out _) : scanner.FindNextMatch(line, 41, out _));
         Assert.Equal(OnigurumaScanner.GiveUpRetries + 4, scanner.LimitExceededCount);
 
-        // A new string starts over.
+        // A new string, or another version, starts over.
         line = new string(line.AsSpan());
-        Assert.False(scanner.FindNextMatch(line, 0, out _));
-        Assert.True(scanner.FindNextMatch(line, 41, out var index));
+        Assert.False(versioned ? scanner.FindNextMatch(buffer, 2, 0, out _) : scanner.FindNextMatch(line, 0, out _));
+        Assert.True(versioned ? scanner.FindNextMatch(buffer, 2, 41, out var index) : scanner.FindNextMatch(line, 41, out index));
         Assert.Equal(0, index);
         Assert.Equal(41, scanner.Captures[0].Index);
     }
@@ -116,6 +120,58 @@ public class ScannerTests
         buffer[1] = 'z';
         Assert.True(scanner.FindNextMatch(buffer.AsMemory(), 0, out index));
         Assert.Equal(0, index);
+    }
+
+    [Fact]
+    public void AVersionedSpanKeepsItsResultsWhileItsVersionAndLengthStay()
+    {
+        // The second pattern requires a z, which the input lacks, so it has no match left. The caller's version stands
+        // for the characters: that answer still holds after a z is written into the buffer under the same version.
+        var scanner = Scanner("c", ".*z");
+        var buffer = "abcabc.".ToCharArray();
+        Assert.True(scanner.FindNextMatch(buffer.AsSpan(0, 6), 7, 0, out var index));
+        Assert.Equal(0, index);
+        buffer[5] = 'z';
+        Assert.False(scanner.FindNextMatch(buffer.AsSpan(0, 6), 7, 3, out _));
+
+        // Another version, another length or version 0 is another input.
+        Assert.True(scanner.FindNextMatch(buffer.AsSpan(0, 6), 8, 3, out index));
+        Assert.Equal(1, index);
+        Assert.Equal(3, scanner.Captures[0].Index);
+
+        buffer[5] = 'c';
+        Assert.True(scanner.FindNextMatch(buffer, 9, 0, out _));
+        buffer[5] = 'z';
+        Assert.True(scanner.FindNextMatch(buffer.AsSpan(0, 6), 9, 3, out index));
+        Assert.Equal(1, index);
+
+        buffer[5] = 'c';
+        Assert.True(scanner.FindNextMatch(buffer.AsSpan(0, 6), 0, 0, out _));
+        buffer[5] = 'z';
+        Assert.True(scanner.FindNextMatch(buffer.AsSpan(0, 6), 0, 3, out index));
+        Assert.Equal(1, index);
+
+        // Versions that differ only above the low 32 bits are different versions.
+        buffer[5] = 'c';
+        Assert.True(scanner.FindNextMatch(buffer.AsSpan(0, 6), (1L << 32) | 10, 0, out _));
+        buffer[5] = 'z';
+        Assert.True(scanner.FindNextMatch(buffer.AsSpan(0, 6), 10, 3, out index));
+        Assert.Equal(1, index);
+    }
+
+    [Fact]
+    public void AVersionedSpanKeepsItsResultsUnderOptions()
+    {
+        // As for a string: the keep pattern's whole search missed for the version, so a call with a budget of one unit
+        // reuses the miss instead of searching.
+        var scanner = Scanner("a", "x\\Kz");
+        var buffer = ".a.azxxx".ToCharArray();
+        Assert.True(scanner.FindNextMatch(buffer, 3, 0, out var index));
+        Assert.Equal(0, index);
+        var options = new RegexMatchOptions { Limits = new RegexMatchLimits(maxWork: 1) };
+        Assert.Equal(RegexSearchStatus.Match, scanner.FindNextMatch(buffer, 3, 2, out index, options));
+        Assert.Equal(0, index);
+        Assert.Equal(0, scanner.LimitExceededCount);
     }
 
     [Fact]
@@ -228,6 +284,10 @@ public class ScannerTests
             var descending = new OnigurumaScanner(set);
             var shuffled = new OnigurumaScanner(set);
             var uncached = new OnigurumaScanner(set);
+            // As a tokenizer with one buffer for every line and a version per line.
+            var versioned = new OnigurumaScanner(set);
+            var shared = new char[lines.Max(l => l.Length)];
+            var version = 0L;
             foreach (var line in lines)
             {
                 var expected = new (int Index, RegexCapture[] Captures)[line.Length + 1];
@@ -261,6 +321,16 @@ public class ScannerTests
                     }
                 }
 
+                void CheckVersioned(int at)
+                {
+                    versioned.FindNextMatch(shared.AsSpan(0, line.Length), version, at, out var index);
+                    Assert.True(expected[at].Index == index, $"versioned from {at} of {line}: pattern {index}, expected {expected[at].Index}, of {first}..{first + size}");
+                    if (index >= 0)
+                    {
+                        Assert.Equal(expected[at].Captures, versioned.Captures.ToArray());
+                    }
+                }
+
                 var buffer = line.ToCharArray();
                 var order = Enumerable.Range(0, line.Length + 1).OrderBy(_ => random.Next()).ToArray();
                 for (var at = 0; at <= line.Length; at++)
@@ -271,16 +341,20 @@ public class ScannerTests
                     Check("uncached", uncached, buffer, at);
                 }
 
+                line.CopyTo(shared);
+                version++;
                 // As a tokenizer goes, from match end to match end.
                 for (var at = 0; at <= line.Length;)
                 {
+                    CheckVersioned(at);
                     Check("walking", walking, line.AsMemory(), at);
                     var (index, captures) = expected[at];
                     at = index >= 0 ? Math.Max(at + 1, captures[0].Index + captures[0].Length) : line.Length + 1;
                 }
             }
 
-            Assert.Equal(0, ascending.LimitExceededCount + walking.LimitExceededCount + descending.LimitExceededCount + shuffled.LimitExceededCount + uncached.LimitExceededCount);
+            Assert.Equal(0, ascending.LimitExceededCount + walking.LimitExceededCount + descending.LimitExceededCount + shuffled.LimitExceededCount + uncached.LimitExceededCount
+                + versioned.LimitExceededCount);
         }
     }
 
@@ -288,13 +362,16 @@ public class ScannerTests
     {
         var workspaces = patterns.Select(p => OnigurumaPattern.Parse(p, RegexProfiles.OnigurumaTextMate).CreateWorkspace()).ToArray();
         var scanner = Scanner(patterns);
-        // A span search clears the per-string results, so strings get a scanner of their own.
+        // A span search clears the per-string results, so strings and versioned spans get a scanner of their own.
         var cachingScanner = Scanner(patterns);
+        var versionedScanner = Scanner(patterns);
+        var version = 0L;
 
         // Every offset in order, then as a tokenizer goes from match end to match end, each with its own string.
         foreach (var tokenize in new[] { false, true })
         {
             var text = new string(line.AsSpan());
+            version++;
             for (var at = 0; at <= text.Length;)
             {
                 var expectedIndex = -1;
@@ -312,6 +389,8 @@ public class ScannerTests
                 Assert.Equal(expectedIndex, index);
                 Assert.Equal(expectedIndex >= 0, cachingScanner.FindNextMatch(text, at, out index));
                 Assert.Equal(expectedIndex, index);
+                Assert.Equal(expectedIndex >= 0, versionedScanner.FindNextMatch(text.AsSpan(), version, at, out index));
+                Assert.Equal(expectedIndex, index);
                 if (expectedIndex >= 0)
                 {
                     var groups = new RegexCapture[scanner.Captures.Length];
@@ -320,6 +399,7 @@ public class ScannerTests
                     Assert.Equal(expected.Length, groups[0].Length);
                     Assert.Equal(groups, scanner.Captures.ToArray());
                     Assert.Equal(groups, cachingScanner.Captures.ToArray());
+                    Assert.Equal(groups, versionedScanner.Captures.ToArray());
                 }
 
                 at = tokenize && expectedIndex >= 0 ? Math.Max(at + 1, expected.Index + expected.Length) : at + 1;
@@ -528,6 +608,23 @@ public class ScannerTests
     }
 
     [Fact]
+    public void AVersionedSpanNeverGoesBackToWholeSearches()
+    {
+        // The line of the test above as a versioned span: its attempts keep completing within the budget however much
+        // they cost, so no call gives up.
+        var scanner = Scanner(200, "a", "(x+x+)+(?=a)b");
+        var buffer = Repeat("xxxxa", 2000).ToCharArray();
+        for (var offset = 0; offset < buffer.Length; offset += 5)
+        {
+            Assert.True(scanner.FindNextMatch(buffer, 1, offset, out var index));
+            Assert.Equal(0, index);
+            Assert.Equal(offset + 4, scanner.Captures[0].Index);
+        }
+
+        Assert.Equal(0, scanner.LimitExceededCount);
+    }
+
+    [Fact]
     public void ANewStringStartsWhatItsAttemptsCostOver()
     {
         // The work of one string does not send the next one to whole searches, which would exhaust the tiny budget.
@@ -644,10 +741,11 @@ public class ScannerTests
     }
 
     [Fact]
-    public void AStartInsideACharacterKeepsNothingOfTheStringsEarlierSearches()
+    public void AStartInsideACharacterKeepsNothingOfTheInputsEarlierSearches()
     {
         // From 1, the first pattern reads the lone high surrogate and the b as one character, fails, and goes on after
-        // them: no match. A search from 2 reads the b on its own, whatever the string's earlier searches made of it.
+        // them: no match. A search from 2 reads the b on its own, whatever the input's earlier searches made of it, for
+        // a string and for a versioned span.
         string[] patterns = ["[^\\x{00}-\\x{7F}]x|bc", "q"];
         const string line = "a\uD83Dbc";
         var workspace = OnigurumaPattern.Parse(patterns[0], RegexProfiles.OnigurumaTextMate).CreateWorkspace();
@@ -659,6 +757,12 @@ public class ScannerTests
         Assert.True(scanner.FindNextMatch(line, 2, out var index));
         Assert.Equal(0, index);
         Assert.Equal(new RegexCapture(true, expected.Index, expected.Length), scanner.Captures[0]);
+
+        var versioned = Scanner(patterns);
+        Assert.False(versioned.FindNextMatch(line.AsSpan(), 1, 1, out _));
+        Assert.True(versioned.FindNextMatch(line.AsSpan(), 1, 2, out index));
+        Assert.Equal(0, index);
+        Assert.Equal(new RegexCapture(true, expected.Index, expected.Length), versioned.Captures[0]);
     }
 
     [Theory]
