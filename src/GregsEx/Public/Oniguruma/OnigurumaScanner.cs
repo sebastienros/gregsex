@@ -10,10 +10,11 @@ namespace GregsEx;
 /// Searches several patterns from one position and selects the match that starts first, the earliest pattern on a tie,
 /// as TextMate's scanners (vscode-oniguruma's OnigScanner.findNextMatchSync) do. The scanner walks the start positions
 /// once and tries at each the patterns that can start there, in order, as Oniguruma's onig_regset_search does under
-/// ONIG_REGSET_POSITION_LEAD: no pattern is tried past the winning start. For string-backed input, what the walk
-/// learned about a pattern (a match further on, or that none is left) is kept per string and reused from later
-/// positions, as Onigwrap's OnigRegExp does, except for patterns using \G, whose results depend on the search start.
-/// A search that runs out of work is searched again from later offsets of the string, a bounded number of times.
+/// ONIG_REGSET_POSITION_LEAD: no pattern is tried past the winning start. For string-backed input and for a span
+/// passed with a version, what the walk learned about a pattern (a match further on, or that none is left) is kept per
+/// input and reused from later positions, as Onigwrap's OnigRegExp does, except for patterns using \G, whose results
+/// depend on the search start. A search that runs out of work is searched again from later offsets of such an input,
+/// a bounded number of times.
 /// One matcher serves every pattern; searches allocate nothing once the stacks have grown.
 /// Not thread-safe.
 /// </summary>
@@ -50,11 +51,13 @@ public sealed class OnigurumaScanner
     // The patterns searched whole before the walk, in order: those using \K, whose match can start before or after
     // its attempt, and the pattern of a scanner that has only one, which has no other pattern to stop for.
     private readonly int[] _eager;
-    // The input the sets and entries describe (a string and a window of it; null for input the scanner does not keep
-    // results for, which every call starts over), its generation, and the last position searched from.
+    // The input the sets and entries describe (a string and a window of it, or the caller's version of a span and its
+    // length; neither for input the scanner does not keep results for, which every call starts over), its generation,
+    // and the last position searched from.
     private string? _text;
     private int _textStart;
     private int _textLength;
+    private long _version;
     private long _line;
     private int _position;
     private long _call;
@@ -167,14 +170,15 @@ public sealed class OnigurumaScanner
     /// <summary>Searches whose work ceiling was exhausted; they count as no match, as Onigwrap reports them.</summary>
     public long LimitExceededCount { get; private set; }
 
-    // How many times a pattern whose search of a string ran out of work is searched again, with a fresh budget, from a
-    // later offset of that string; past them, later offsets reuse the give-up as no match without searching. A fresh
-    // search can match where an earlier one ran out, as for Oniguruma searching a new string, but a line that keeps
-    // running out of work would otherwise cost a whole budget at every offset a tokenizer searches it from.
+    // How many times a pattern whose search of a kept input ran out of work is searched again, with a fresh budget,
+    // from a later offset of that input; past them, later offsets reuse the give-up as no match without searching. A
+    // fresh search can match where an earlier one ran out, as for Oniguruma searching a new string, but a line that
+    // keeps running out of work would otherwise cost a whole budget at every offset a tokenizer searches it from.
     internal const int GiveUpRetries = 2;
     // The work a pattern's failed attempts on one string may do before it goes back to whole searches, which keep the
     // failure memo for all their attempts and whose result serves the rest of the string. With no such line, a pattern
-    // that needs the memo cost hundreds of times as much on a line a tokenizer walks token by token.
+    // that needs the memo cost hundreds of times as much on a line a tokenizer walks token by token. Strings only: on
+    // versioned spans the switch made a 13,858-character TSX line 1.84x slower in Tint, and no line measured faster.
     private const long BoundedWork = 65_536;
 
     /// <summary>Finds the next match at or after startAt, caching per pattern when input is string-backed.</summary>
@@ -187,7 +191,17 @@ public sealed class OnigurumaScanner
 
     /// <summary>Finds the next match at or after startAt, without caching.</summary>
     public bool FindNextMatch(ReadOnlySpan<char> input, int startAt, out int patternIndex)
-        => Find(input, startAt, null, 0, 0, default, out patternIndex) == RegexSearchStatus.Match;
+        => Find(input, startAt, null, 0, 0, 0, default, out patternIndex) == RegexSearchStatus.Match;
+
+    /// <summary>
+    /// Finds the next match at or after startAt in a span the caller may reuse, caching per pattern while calls pass
+    /// the same nonzero <paramref name="inputVersion"/> and an input of the same length. The caller promises that such
+    /// calls search the same characters, and changes the version whenever they may differ; a version of 0 caches
+    /// nothing. Versions only need to tell apart the inputs one scanner sees (a counter per line will do). The scanner
+    /// keeps offsets and results, never the span.
+    /// </summary>
+    public bool FindNextMatch(ReadOnlySpan<char> input, long inputVersion, int startAt, out int patternIndex)
+        => Find(input, startAt, null, 0, input.Length, inputVersion, default, out patternIndex) == RegexSearchStatus.Match;
 
     /// <summary>
     /// Finds the next match at or after startAt (Match or NoMatch), caching per pattern when input is string-backed.
@@ -198,32 +212,36 @@ public sealed class OnigurumaScanner
     {
         if (MemoryMarshal.TryGetString(input, out var text, out var start, out var length))
         {
-            return Find(input.Span, startAt, text, start, length, options, out patternIndex);
+            return Find(input.Span, startAt, text, start, length, 0, options, out patternIndex);
         }
 
-        return Find(input.Span, startAt, null, 0, 0, options, out patternIndex);
+        return Find(input.Span, startAt, null, 0, 0, 0, options, out patternIndex);
     }
 
     /// <summary>As the ReadOnlyMemory overload, caching per pattern for this string.</summary>
     public RegexSearchStatus FindNextMatch(string input, int startAt, out int patternIndex, RegexMatchOptions options)
     {
         ArgumentNullException.ThrowIfNull(input);
-        return Find(input, startAt, input, 0, input.Length, options, out patternIndex);
+        return Find(input, startAt, input, 0, input.Length, 0, options, out patternIndex);
     }
 
     /// <summary>As the ReadOnlyMemory overload, without caching.</summary>
     public RegexSearchStatus FindNextMatch(ReadOnlySpan<char> input, int startAt, out int patternIndex, RegexMatchOptions options)
-        => Find(input, startAt, null, 0, 0, options, out patternIndex);
+        => Find(input, startAt, null, 0, 0, 0, options, out patternIndex);
+
+    /// <summary>As the versioned span overload, with options that bound the call as for ReadOnlyMemory.</summary>
+    public RegexSearchStatus FindNextMatch(ReadOnlySpan<char> input, long inputVersion, int startAt, out int patternIndex, RegexMatchOptions options)
+        => Find(input, startAt, null, 0, input.Length, inputVersion, options, out patternIndex);
 
     [MethodImpl(OnigMatcher.FullOpts)]
     private RegexSearchStatus Find(ReadOnlySpan<char> input, int startAt, string? text, int textStart, int textLength,
-        in RegexMatchOptions options, out int patternIndex)
+        long version, in RegexMatchOptions options, out int patternIndex)
     {
         ArgumentOutOfRangeException.ThrowIfGreaterThan((uint)startAt, (uint)input.Length, nameof(startAt));
         patternIndex = -1;
         if (options.Limits is null && options.Timeout is null && !options.CancellationToken.CanBeCanceled || _patterns.Length == 0)
         {
-            return Find(input, startAt, text, textStart, textLength, ref patternIndex);
+            return Find(input, startAt, text, textStart, textLength, version, ref patternIndex);
         }
 
         var limits = options.Resolve(_patterns[0].MatchLimits);
@@ -238,7 +256,7 @@ public sealed class OnigurumaScanner
         _kernels = false;
         try
         {
-            return Find(input, startAt, text, textStart, textLength, ref patternIndex);
+            return Find(input, startAt, text, textStart, textLength, version, ref patternIndex);
         }
         finally
         {
@@ -248,7 +266,8 @@ public sealed class OnigurumaScanner
     }
 
     [MethodImpl(OnigMatcher.FullOpts)]
-    private RegexSearchStatus Find(ReadOnlySpan<char> input, int startAt, string? text, int textStart, int textLength, ref int patternIndex)
+    private RegexSearchStatus Find(ReadOnlySpan<char> input, int startAt, string? text, int textStart, int textLength, long version,
+        ref int patternIndex)
     {
         _captureCount = 0;
         if (_entries.Length == 0)
@@ -261,9 +280,10 @@ public sealed class OnigurumaScanner
         if (startAt > 0 && char.IsHighSurrogate(input[startAt - 1]))
         {
             _text = null;
+            _version = 0;
         }
 
-        Begin(text, textStart, textLength, startAt);
+        Begin(text, textStart, textLength, version, startAt);
         var status = RegexSearchStatus.NoMatch;
         var winner = -1;
         if (_eager.Length != 0 && !SearchEager(input, startAt, out status, out winner))
@@ -289,17 +309,19 @@ public sealed class OnigurumaScanner
 
     // Makes the sets and entries describe this input from startAt on.
     [MethodImpl(OnigMatcher.FullOpts)]
-    private void Begin(string? text, int textStart, int textLength, int startAt)
+    private void Begin(string? text, int textStart, int textLength, long version, int startAt)
     {
         _call++;
         var alive = _alive;
         var parked = _parked;
-        if (text is null || !ReferenceEquals(_text, text) || _textStart != textStart || _textLength != textLength)
+        if ((text is null && version == 0) || !ReferenceEquals(_text, text) || _textStart != textStart || _textLength != textLength
+            || _version != version)
         {
             // Another input: every pattern is to be tried. Entries start over when they are next touched.
             _text = text;
             _textStart = textStart;
             _textLength = textLength;
+            _version = version;
             _line++;
             _position = startAt;
             alive.AsSpan().Fill(ulong.MaxValue);
