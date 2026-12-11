@@ -144,4 +144,230 @@ public sealed class EcmaScanTests
             }
         }
     }
+
+    [Theory]
+    [InlineData("ZZQ")]
+    [InlineData("ab")]
+    [InlineData("aBc")]
+    [InlineData("AbCdEfGhIj")]
+    [InlineData("z")]
+    [InlineData("a1b2c3")]
+    [InlineData("aaaaaaaaaa")]
+    public void IgnoreCaseLiteralScanMatchesNaiveAcrossAllAlignmentsAndUnicodeEdgeCases(string literal)
+    {
+        Assert.True(EcmaScriptMatcher.TryParse(literal, new EcmaScriptProfile(EcmaScriptFlags.IgnoreCase | EcmaScriptFlags.Global), out var matcher, out var diagnostic),
+            diagnostic.ToString());
+        using (matcher)
+        {
+            var groups = new RegexCapture[1];
+            // Test every hit offset from 0 to 160 across scalar (<15), SSE2 (15..30), AVX2 tail (31..62),
+            // AVX2 Phase 1 (1-anchor), and AVX2 Phase 2 (2-anchor after >= 6 false positives).
+            for (var hitPos = 0; hitPos <= 160; hitPos++)
+            {
+                var len = hitPos + literal.Length + (hitPos % 37);
+                var chars = new char[len];
+                for (var i = 0; i < len; i++)
+                {
+                    // Mix high-bit UTF-16, saturation edge cases (\u0000, \u015A = 'Z'|0x100, \u8000, \uFFFF), and frequent primary anchor false positives.
+                    chars[i] = (i % 13) switch
+                    {
+                        0 => '\u0000',
+                        1 => '\u015A',
+                        2 => '\u8000',
+                        3 => '\uFFFF',
+                        4 => (char)(literal[0] ^ 0x20),
+                        _ => 'y'
+                    };
+                }
+
+                // Flip case on alternating characters of the inserted match.
+                for (var k = 0; k < literal.Length; k++)
+                {
+                    var ch = literal[k];
+                    chars[hitPos + k] = char.IsAsciiLetter(ch) && ((hitPos + k) & 1) != 0 ? (char)(ch ^ 0x20) : ch;
+                }
+
+                var input = new string(chars);
+                matcher!.LastIndex = 0;
+                var status = matcher.Exec(input, groups, out var range);
+                var expected = input.IndexOf(literal, StringComparison.OrdinalIgnoreCase);
+                Assert.Equal(expected < 0 ? RegexSearchStatus.NoMatch : RegexSearchStatus.Match, status);
+                if (expected >= 0)
+                {
+                    Assert.Equal(new RegexMatchRange(expected, literal.Length), range);
+                }
+            }
+
+            // Also verify no false match on high-UTF16 chars sharing low byte with ASCII target.
+            var trap = new string('\u017A', 120) + new string('\u0151', 120) + new string('\u805A', 120);
+            matcher!.LastIndex = 0;
+            Assert.Equal(RegexSearchStatus.NoMatch, matcher.Exec(trap, groups, out _));
+        }
+    }
+
+    [Theory]
+    [InlineData("k", "\u212A", true)]
+    [InlineData("K", "\u212A", true)]
+    [InlineData("s", "\u017F", true)]
+    [InlineData("S", "\u017F", true)]
+    [InlineData("abk", "xxab\u212Ayy", true)]
+    [InlineData("abs", "xxab\u017Fyy", true)]
+    [InlineData("k", "\u212A", false)]
+    [InlineData("s", "\u017F", false)]
+    public void UnicodeIgnoreCaseKelvinAndLongSFoldingPreserved(string pattern, string input, bool unicodeFlag)
+    {
+        var flags = EcmaScriptFlags.IgnoreCase | (unicodeFlag ? EcmaScriptFlags.Unicode : EcmaScriptFlags.None);
+        Assert.True(EcmaScriptMatcher.TryParse(pattern, new EcmaScriptProfile(flags), out var matcher, out var diagnostic), diagnostic.ToString());
+        using (matcher)
+        {
+            var expected = unicodeFlag ? RegexSearchStatus.Match : RegexSearchStatus.NoMatch;
+            Assert.Equal(expected, matcher!.Test(input));
+        }
+    }
+
+    [Theory]
+    [InlineData("agggtaaa|tttaccct", "xxxAGGGtaaaYYYtttACCct", 2)]
+    [InlineData("[cgt]gggtaaa|tttaccc[acg]", "cGGGtaaa_TTTACCCg_agggtaaa", 2)]
+    [InlineData("a[act]ggtaaa|tttacc[agt]t", "atggtaaa_tttaccgt_abggtaaa", 2)]
+    [InlineData("foo|foobar|bar", "xxfoobar yybar", 3)]
+    [InlineData("foobar|foo", "xxfoobar", 1)]
+    public void LiteralAlternationWithIgnoreCaseAndClassesMatchesExpected(string pattern, string input, int expectedCount)
+    {
+        Assert.True(EcmaScriptMatcher.TryParse(pattern, new EcmaScriptProfile(EcmaScriptFlags.IgnoreCase | EcmaScriptFlags.Global), out var matcher, out var diagnostic),
+            diagnostic.ToString());
+        using (matcher)
+        {
+            var groups = new RegexCapture[1];
+            var count = 0;
+            matcher!.LastIndex = 0;
+            while (matcher.Exec(input, groups, out _) == RegexSearchStatus.Match)
+            {
+                count++;
+            }
+
+            Assert.Equal(expectedCount, count);
+        }
+    }
+
+    [Fact]
+    public void BareSingleSetMatchesAsciiAndAstralCodePoints()
+    {
+        Assert.True(EcmaScriptMatcher.TryParse("[aeiou]", new EcmaScriptProfile(EcmaScriptFlags.Global), out var vowelMatcher, out _));
+        using (vowelMatcher)
+        {
+            var groups = new RegexCapture[1];
+            var count = 0;
+            vowelMatcher!.LastIndex = 0;
+            while (vowelMatcher.Exec("bcdfaeiouxz", groups, out _) == RegexSearchStatus.Match)
+            {
+                count++;
+            }
+
+            Assert.Equal(5, count);
+        }
+
+        Assert.True(EcmaScriptMatcher.TryParse("\\p{Emoji}", new EcmaScriptProfile(EcmaScriptFlags.Unicode | EcmaScriptFlags.Global), out var emojiMatcher, out _));
+        using (emojiMatcher)
+        {
+            var groups = new RegexCapture[1];
+            emojiMatcher!.LastIndex = 0;
+            Assert.Equal(RegexSearchStatus.Match, emojiMatcher.Exec("ab\U0001F600cd", groups, out var range));
+            Assert.Equal(new RegexMatchRange(2, 2), range);
+        }
+    }
+
+#if !GREGSEX_NETSTANDARD_ASSET
+    [Theory]
+    [InlineData(@"^[a-zA-Z0-9\-\._]+@[a-zA-Z0-9\-_]+(\.?[a-zA-Z0-9\-_]*)\.[a-zA-Z]{2,3}$")]
+    [InlineData(@"a.*a")]
+    [InlineData(@"a.*(b|c)")]
+    [InlineData(@"^a.*$")]
+    [InlineData(@"^$")]
+    [InlineData(@"^a*$")]
+    [InlineData(@"a|$")]
+    [InlineData(@"foo.*bar")]
+    [InlineData(@"^(a+)+b$")]
+    [InlineData(@"^(?:a|aa)+b$")]
+    [InlineData(@"^a|^b")]
+    [InlineData(@"[a-z]+@[a-z]+\.[a-z]{2,3}")]
+    [InlineData(@"(?:ab|a)+c")]
+    public void HostSizedDfaAndCountedGiveBackMatchReferenceVm(string pattern)
+    {
+        var profile = new EcmaScriptProfile(EcmaScriptFlags.None);
+        var budget = new GregsEx.Contracts.CompileBudget(new RegexCompileLimits());
+        Assert.True(GregsEx.Flavors.EcmaScript.Unicode.EcmaUnicodeData.TryCreate(ref budget, out var unicode, out _));
+        Assert.True(new GregsEx.Flavors.EcmaScript.Parsing.EcmaCompiler().TryCompile(pattern, profile, unicode!, ref budget, out var program, out var diag), diag.ToString());
+        var executor = new EcmaExecutor(program!, unicode!.CaseTables, program!.NodeArray, 64);
+
+        string[] subjects =
+        [
+            "",
+            "a",
+            "b",
+            "ab",
+            "aa",
+            "aab",
+            "aaaaaaaaaab",
+            "aaaaaaaaaabb",
+            "user@mac.com",
+            "user(at)mac.com",
+            "a.b_c-1@sub.mac.org",
+            "a@b.c",
+            "a@b.comm",
+            "a" + new string('x', 200) + "a" + new string('y', 50),
+            "a" + new string('x', 100) + "\nb" + new string('x', 100) + "a",
+            "a" + new string('x', 100) + "\u2028" + "a",
+            "a" + new string('x', 100) + "\u2029" + "b",
+            "a\u00E9\u4E2Da",
+            "zzfoo" + new string('m', 120) + "barzz",
+            "zzfoo" + new string('m', 120) + "\nbarzz",
+            "ababaabac",
+            "ababaabad"
+        ];
+
+        var cap = executor.GetRequiredCapacity(GregsEx.Contracts.SearchOperation.Captures, 2048);
+        var states = new int[cap.StateSlots];
+        var captures = new int[cap.CaptureSlots];
+        var scratch = new int[cap.ScratchSlots];
+        var buffers = new GregsEx.Contracts.WorkspaceBuffers(states, captures, scratch);
+        var vmGroups = new RegexCapture[program.GroupCount];
+        var fastGroups = new RegexCapture[program.GroupCount];
+        var matchLimits = new RegexMatchLimits(1_000_000, 1 << 20);
+
+        foreach (var subject in subjects)
+        {
+            var starts = subject.Length == 0 ? [0] : new[] { 0, Math.Min(1, subject.Length), Math.Min(3, subject.Length), subject.Length };
+            foreach (var start in starts)
+            {
+                foreach (var sticky in new[] { false, true })
+                {
+                    foreach (var op in new[] { GregsEx.Contracts.SearchOperation.Boolean, GregsEx.Contracts.SearchOperation.Range, GregsEx.Contracts.SearchOperation.Captures })
+                    {
+                        var vmState = new GregsEx.Contracts.RunState(buffers, matchLimits);
+                        var vmStatus = executor.Search(subject, start, sticky, GregsEx.Contracts.EcmaScript.EcmaStartPolicy.BuiltinLastIndex, op, ref vmState, vmGroups, out var vmMatch);
+                        if (vmStatus == RegexSearchStatus.LimitExceeded)
+                        {
+                            // Catastrophic pattern hit VM budget; DFA solving it in linear time is valid.
+                            continue;
+                        }
+
+                        var fastState = new GregsEx.Contracts.RunState(buffers, matchLimits);
+                        var fastStatus = executor.SearchPrevalidated(subject, start, sticky, op, 2048, ref fastState, fastGroups, out var fastMatch, hostSized: true);
+
+                        Assert.Equal(vmStatus, fastStatus);
+                        if (vmStatus == RegexSearchStatus.Match && op != GregsEx.Contracts.SearchOperation.Boolean)
+                        {
+                            Assert.Equal(vmMatch, fastMatch);
+                            if (op == GregsEx.Contracts.SearchOperation.Captures)
+                            {
+                                Assert.Equal(vmGroups, fastGroups);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+#endif
 }
+
