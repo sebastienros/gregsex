@@ -6,7 +6,7 @@ namespace GregsEx.Tests.Execution.Compiled;
 // The XSD and XPath interpreters are the oracle for the compiled XML backend.
 public class XmlCompiledDifferentialTests
 {
-    private static readonly string[] Patterns =
+    internal static readonly string[] Patterns =
     [
         "[a-z]+(ing|ed)", "(wi|ri)n[a-z]*", "(a|b)*c", "ab(c|d)e", "a(b)*c", "(ab)+c", "(a)(b)(c)", ".b", "[^a]b", "(é|a)b",
         "(a?)(b?)c", "((a)|b)+c", "(a|ab)(c|bcd)(d*)", "x*abc", "[a-c]+d", "(ab){2}c", "a.*b", "(a+)(b+)?c",
@@ -18,7 +18,7 @@ public class XmlCompiledDifferentialTests
     private static readonly string[] Alphabet =
         ["a", "b", "c", "d", "e", "x", "y", "z", "\n", "\r", "\t", "é", "😀", "ab", "abc", " ", "q", "K", "k", "\u212a", "\u017f", "S", "1", "_", "@x.com", "A", "B", "ing", "foo", "123-4567", "\u0001"];
 
-    private static IEnumerable<string> Inputs()
+    internal static IEnumerable<string> Inputs()
     {
         var random = new Random(20261116);
         yield return "";

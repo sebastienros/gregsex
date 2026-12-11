@@ -7,7 +7,7 @@ namespace GregsEx.Tests.Execution.Compiled;
 public class CompiledDifferentialTests
 {
     // Patterns whose programs have no hand-written accelerated path, so Compile() lowers them.
-    private static readonly string[] Patterns =
+    internal static readonly string[] Patterns =
     [
         "(the|and|of) ([a-z]+)", "[a-z]+(ing|ed)", "(ERROR|WARN) ([a-z]+)", "(wi|ri)n[a-z]*", "t[a-z]*e", "(a|b)*c",
         "ab(c|d)e", "a(b)*c", "(ab)+c", "(a)(b)(c)", ".b", "[^a]b", "(é|a)b", "(a?)(b?)c", "((a)|b)+c",
@@ -19,7 +19,7 @@ public class CompiledDifferentialTests
     private static readonly string[] Alphabet =
         ["a", "b", "c", "d", "e", "x", "y", "z", "\n", "é", "😀", "ab", "abc", "the ", "and ", "of ", "ing", "ed ", "ERROR ", "WARN ", "win", "rin", " ", "q"];
 
-    private static IEnumerable<string> Inputs(bool lone)
+    internal static IEnumerable<string> Inputs(bool lone)
     {
         var random = new Random(20261114);
         yield return "";

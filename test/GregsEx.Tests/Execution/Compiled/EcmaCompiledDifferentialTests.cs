@@ -6,7 +6,7 @@ namespace GregsEx.Tests.Execution.Compiled;
 // The ECMAScript interpreter is the oracle for the compiled ECMAScript backend.
 public class EcmaCompiledDifferentialTests
 {
-    private static readonly string[] Patterns =
+    internal static readonly string[] Patterns =
     [
         "(the|and|of) ([a-z]+)", "[a-z]+(ing|ed)", "(ERROR|WARN) ([a-z]+)", "(wi|ri)n[a-z]*", "t[a-z]*e", "(a|b)*c",
         "ab(c|d)e", "a(b)*c", "(ab)+c", "(a)(b)(c)", ".b", "[^a]b", "(é|a)b", "(a?)(b?)c", "((a)|b)+c",
@@ -24,7 +24,7 @@ public class EcmaCompiledDifferentialTests
     private static readonly string[] Alphabet =
         ["a", "b", "c", "d", "e", "x", "y", "z", "\n", "\r", "\u2028", "é", "😀", "ab", "abc", "the ", "and ", "of ", "ing", "ed ", "ERROR ", "WARN ", "win", "rin", " ", "q", "K", "k", "\u212a", "\u017f", "S", "1", "_", "@x.com", "A", "B"];
 
-    private static IEnumerable<string> Inputs()
+    internal static IEnumerable<string> Inputs()
     {
         var random = new Random(20261115);
         yield return "";

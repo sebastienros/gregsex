@@ -11,15 +11,15 @@ namespace GregsEx.Tests.Execution.Compiled;
 // type_name, type_args and tuple groups recursively, and TextMate hosts search them from every token boundary.
 public class OnigurumaCallKernelTests
 {
-    private static readonly OnigurumaCompileOptions Options = OnigurumaCompileOptions.TextMate;
+    internal static readonly OnigurumaCompileOptions Options = OnigurumaCompileOptions.TextMate;
     private const int TextMate = 8; // OnigurumaOptions.CaptureGroup
 
     private static readonly Lazy<JsonNode> Fixture = new(() => JsonNode.Parse(File.ReadAllText(Path.Combine(CorpusDirectory(), "csharp-subexp-calls.json")))!);
 
-    private static IEnumerable<(string Rule, string Pattern)> GrammarPatterns()
+    internal static IEnumerable<(string Rule, string Pattern)> GrammarPatterns()
         => Fixture.Value["patterns"]!.AsArray().Select(p => (p!["rule"]!.GetValue<string>(), p["pattern"]!.GetValue<string>()));
 
-    private static string[] Subjects() => Fixture.Value["subjects"]!.AsArray().Select(s => s!.GetValue<string>()).ToArray();
+    internal static string[] Subjects() => Fixture.Value["subjects"]!.AsArray().Select(s => s!.GetValue<string>()).ToArray();
 
     public static IEnumerable<TheoryDataRow<string>> Rules() => GrammarPatterns().Select(p => new TheoryDataRow<string>(p.Rule));
 

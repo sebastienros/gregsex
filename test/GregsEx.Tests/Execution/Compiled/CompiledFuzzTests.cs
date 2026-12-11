@@ -39,10 +39,10 @@ public class CompiledFuzzTests
         return b.ToString();
     }
 
-    private static string Alt(Random r, int depth)
+    internal static string Alt(Random r, int depth)
         => r.Next(3) == 0 ? Seq(r, depth) + "|" + Seq(r, depth) : Seq(r, depth);
 
-    private static string Subject(Random r)
+    internal static string Subject(Random r)
     {
         var b = new StringBuilder();
         for (int i = 0, n = r.Next(0, 40); i < n; i++)

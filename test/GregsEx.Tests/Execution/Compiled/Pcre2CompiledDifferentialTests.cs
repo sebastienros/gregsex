@@ -6,7 +6,7 @@ namespace GregsEx.Tests.Execution.Compiled;
 // The PCRE2 interpreter is the oracle for the compiled PCRE2 backend.
 public class Pcre2CompiledDifferentialTests
 {
-    private static readonly string[] Patterns =
+    internal static readonly string[] Patterns =
     [
         "[a-z]+(ing|ed)", "(wi|ri)n[a-z]*", "(a|b)*c", "ab(c|d)e", "a(b)*c", "(ab)+c", "(a)(b)(c)", ".b", "[^a]b", "(é|a)b",
         "(a?)(b?)c", "((a)|b)+c", "(a|ab)(c|bcd)(d*)", "x*abc", "[a-c]+d", "(ab){2}c", "a.*b", "(a+)(b+)?c", "(x)?(y)?z",
@@ -27,7 +27,7 @@ public class Pcre2CompiledDifferentialTests
         "(a|b)++c", "\\s*+\\w", "(?>(?:a|b)*)c", "(?>a(?=b))bc", "(?<=(?>a+))b", "x(?>y|z)*w", "a?+a", "(?:a?)++b", "[a-z]{1,3}+\\d",
     ];
 
-    private static readonly Pcre2CompileFlags[] Modes =
+    internal static readonly Pcre2CompileFlags[] Modes =
     [
         Pcre2CompileFlags.None, Pcre2CompileFlags.Caseless, Pcre2CompileFlags.Multiline, Pcre2CompileFlags.Dotall,
         Pcre2CompileFlags.Utf, Pcre2CompileFlags.Utf | Pcre2CompileFlags.Caseless,
@@ -39,7 +39,7 @@ public class Pcre2CompiledDifferentialTests
     private static readonly string[] Alphabet =
         ["a", "b", "c", "d", "e", "x", "y", "z", "\n", "\r", "\t", "é", "😀", "ab", "abc", " ", "q", "K", "k", "\u212a", "\u017f", "S", "s", "1", "_", "@x.com", "A", "B", "ing", "foo", "123-4567", "\u0001", "Ā", "\u0101"];
 
-    private static IEnumerable<string> Inputs()
+    internal static IEnumerable<string> Inputs()
     {
         var random = new Random(20261117);
         yield return "";
