@@ -1,97 +1,94 @@
-# Compilation inside one library
+# Kernels inside one library
 
-Ship one GregsEx NuGet package with one runtime assembly, `GregsEx.dll`, containing
-the interpreted/table engine and optional runtime compiler. Keep the optional
-build-time source generator independent of ordinary consumer use.
+Ship one GregsEx NuGet package with one runtime assembly, `GregsEx.dll`. GregsEx
+generates no code at run time: no IL, no expression trees and no machine code.
+The fast tier is the kernel plan, run by an interpreter shipped in the assembly
+or written as C# by the optional build-time source generator. Ordinary use never
+needs the generator.
+
+## Tiers
+
+| Tier | Selected by | Code generated | `ExecutionBackend` |
+| --- | --- | --- | --- |
+| Reference flavor executors | `Interpreted` | none | Interpreted |
+| Semantic accelerators | `Auto` (the default) | none | Interpreted |
+| Interpreted kernels over the lowered plan | `Auto`, where the planner lowers the pattern | none | Interpreted |
+| Generated kernels | `[GeneratedPattern]`, or `WithGeneratedKernels` | C# at build time | Compiled |
+
+`ExecutionBackend` reports Compiled only for generated kernels: interpreted
+kernels generate nothing, as `ExecutionModePolicy` requires of every
+non-generated tier.
 
 ## Public boundary
 
-Parsing produces a usable immutable pattern without runtime code generation.
-`Parse`, `TryParse`, workspaces, and ordinary matching remain NativeAOT-safe.
-Runtime compilation is a separate explicit operation:
+`Parse`, `TryParse`, workspace creation and matching are NativeAOT- and
+trim-safe in every mode, on every target including netstandard2.0. No public
+member carries `RequiresDynamicCode` or `RequiresUnreferencedCode`, and there
+is no `Compile()` and no feature switch: the behaviour is the same on JIT,
+NativeAOT, trimmed applications and .NET Framework. `RegexExecutionMode` keeps
+`Interpreted` (the reference, without accelerators: the differential oracle) and
+`Auto` (the default). `Pcre2CompileOptions` and `OnigurumaCompileOptions`
+default to Auto as well.
 
-```csharp
-[RequiresDynamicCode(
-    "Regex compilation requires dynamic code. Use the parsed pattern directly under NativeAOT.")]
-[RequiresUnreferencedCode(
-    "FastExpressionCompiler is not supported in trimming scenarios. Use the parsed pattern directly in trimmed applications.")]
-public RegexPattern Compile();
-```
+## The kernel tier
 
-AOT/trim analysis emits IL3050/IL2026 at callers of `Compile()`. These attributes
-do not enable runtime emission or preserve reflection metadata.
+The kernel planner (`KernelPlanner` over `SourcePlanner` and the flavor plan
+builders) lowers eligible UTF-16 programs to a `CoreKernelPlan`. Ineligibility
+is not an error: POSIX (leftmost-longest), byte inputs, constructs a flavor's
+plan builder does not model, plans over the lowering limits, and patterns a
+direct accelerated plan already serves keep the flavor executor and its
+accelerators.
 
-`Compile()` checks `RuntimeFeature.IsDynamicCodeSupported` and
-`RuntimeFeature.IsDynamicCodeCompiled`, throwing `PlatformNotSupportedException`
-when either is false. Backend ineligibility throws `NotSupportedException`.
-Compilation preserves source semantics and resource ceilings, returns an immutable
-pattern, and leaves the original pattern and workspaces unchanged. Matching a
-compiled pattern does not itself generate code.
+Auto attaches interpreted kernels (`CoreKernelInterpreter`) at parse time when:
 
-`RegexExecutionMode` exposes `Interpreted` and `Auto`, not a strict `Compiled`
-parsing option. `ExecutionBackend` reports the actual backend. Auto compilation
-requires runtime feature guards, eligibility/cost checks, and the
-`GregsEx.RuntimeCompilation.Auto` switch. Package targets disable that switch
-for trimmed and NativeAOT publication. Known ineligibility can select the
-interpreter; unexpected compiler exceptions and exhaustion cannot be hidden as
-successful fallback. Any analyzer suppression needs a precise reachability
-justification and regression fixture.
+- the planner lowers the pattern;
+- their estimated retained bytes fit what `MaxPlanBytes` and
+  `MaxCompileMemoryBytes` leave after the plan, and are charged to
+  `RetainedBytes`;
+- the pattern's own `MaxWorkspaceBytes` can hold a boolean workspace together
+  with the kernels' backtrack stack, since kernels that could never run would
+  only make workspaces the interpreter fits in fail.
 
-## Source dependency and lowering
+Otherwise the pattern keeps its interpreter. Interpreter construction failures
+other than these known ineligibilities are defects and propagate; they are never
+turned into a silent fallback.
 
-Use the pinned private source package (version `6.0.0` in `Directory.Packages.props`):
+The kernel executors (one per flavor family) own admission, validation, budgets,
+cancellation, deadlines and output; the kernel is a pure function of its span
+arguments. Each search the kernel does not model re-enters the flavor
+interpreter unchanged:
 
-```xml
-<PackageReference Include="FastExpressionCompiler.Internal.src"
-                  PrivateAssets="all" />
-```
+- subjects with surrogates where the plan does not model them;
+- searches whose workspace lacks the kernel stack;
+- exhausted step allowances (abandoned backtracking) and stack overflow.
 
-Its compatible net8.0 Compile content assets become internal code in the
-net8.0 and net10.0 `GregsEx.dll`. The netstandard2.0 asset does not reference FEC:
-there `IsRuntimeCompilationAvailable` is false, explicit `Compile()` throws
-`PlatformNotSupportedException` and Auto never selects the compiled backend. Preserve those source assets and inspect restore/package outputs:
-no FEC DLL, transitive FEC dependency, or public FEC type may ship. Distribute the
-upstream MIT notice. Do not substitute the binary or public-source package.
+The required workspace capacity of a pattern with kernels includes the kernel
+stack (3 × 4096 ints of scratch). One-shot conveniences (`RegexPattern.IsMatch`,
+`XsdFunctions.IsValid`, `OnigurumaPattern.IsMatch`) create an interpreter-only
+workspace instead: a stack allocated for one search costs more than the kernel
+saves on it.
 
-Lower validated plans to `System.Linq.Expressions` trees and use strongly typed
-span delegates. GregsEx does not implement its own Reflection.Emit backend.
-FEC itself emits dynamic code and remains subject to the same runtime guards.
-
-Call `CompileFast<TDelegate>(ifFastFailedReturnNull: true)` to disable its
-Expression.Compile fallback. Null means known ineligibility; invalid trees/IL
-and resource failures remain explicit errors. Production delegates do not retain
-debug expression trees.
-
-Use separate char/byte delegates with direct span, workspace, result, and budget
-parameters. No per-match DynamicInvoke, object arrays, boxing, input copies,
-or captured spans/workspaces. Bound tree node count, depth, and estimated code
-size before compilation. See [acceleration.md](acceleration.md) for the ABI,
-lowering limits, and first-invocation pitfalls.
+Interpreted and generated kernels implement one `CoreKernel` contract: the same
+result codes, work counts, capture slots and backtrack-stack encoding.
+`KernelEmitter` writes as C# what `CoreKernelInterpreter` interprets, so the two
+must change together. `WithGeneratedKernels` replaces the interpreted kernels
+with generated ones; when the fingerprint names a different plan (a
+generator/library revision mismatch), the pattern is returned unchanged.
 
 ## Trimming and verification
 
-FEC 5.4.1 uses reflection/IL internals and declares trimming unsupported.
-Dynamic-code availability does not prove retained metadata. Explicit `Compile()`
-is a trim-unsafe boundary; ordinary interpreted/Auto consumers stay warning-free.
-Do not blanket-suppress IL2026 or claim arbitrary trimmed JIT compilation safe.
+Keep `IsAotCompatible=true`; published consumers, not that property alone,
+establish deployment compatibility. The NativeAOT and trimmed smoke consumers
+exercise Auto's interpreted kernels and generated kernels for every flavor that
+has them. Inspect packages for the absence of build assets, compiler
+dependencies and stale license notices.
 
-Keep compiler helpers, generated delegates, and reflection metadata out of shared
-static initialization and unconditional registries. The linker must be able to
-remove unreachable emission code from the same assembly. Keep
-`IsAotCompatible=true`; published consumers, not that property alone, establish
-deployment compatibility.
-
-Verify span/ref/out calls, loops, branches, captures, budgets, unsupported
-lowering, immutable conversion, concurrent separate workspaces, and disabled
-fallback. Publish/run safe NativeAOT and trimmed consumers; dedicated fixtures
-check explicit-call warnings and unsupported-runtime exceptions. Inspect package
-and published artifacts for compiler removal and correct license/dependency
-boundaries. See [verification.md](verification.md).
-
-Measure plan-to-tree construction, FEC compilation, first invocation/JIT,
-warmed matching, allocations, retained memory, and break-even reuse separately.
-Upstream Expression.Compile comparisons do not establish GregsEx speedups.
-Expression.Compile is permitted only as an isolated benchmark comparator.
+Differential suites force the kernel tier (the internal
+`WithInterpretedKernels`) against the Interpreted oracle for every flavor, and
+assert the work-limit, cancellation, deadline, capacity and allocation
+contracts of the kernel executors. Measure kernel construction, warmed matching,
+allocations, retained memory and the one-shot path separately; see
+[performance.md](performance.md).
 
 ## Kernel emission for other generators
 
@@ -114,9 +111,10 @@ loads the consumer's own `GregsEx.Generator.dll` at build time so the emitting
 and running revisions always agree. The internal `SourcePlanner`,
 `KernelEmitter` and `CoreKernelPlan` remain internal.
 
-`OnigurumaPattern.Compile()` and Oniguruma generated patterns follow the same
-boundary (annotations, runtime guards, no fallback engine, the interpreter owning
-every case the kernel does not model); see [oniguruma.md](oniguruma.md).
+Oniguruma patterns follow the same tiers: `OnigurumaCompileOptions.ExecutionMode`
+(Auto by default) attaches interpreted kernels at parse time, generated kernels
+replace them through `WithGeneratedKernels`, and the matcher owns every case the
+kernel does not model; see [oniguruma.md](oniguruma.md).
 
 Acceptance IDs ARCH-01, API-06, PERF-001/015, and VERIFY-04/05 cover these
 requirements.

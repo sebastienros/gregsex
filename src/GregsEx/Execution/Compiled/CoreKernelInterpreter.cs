@@ -6,15 +6,14 @@ using GregsEx.IR;
 
 namespace GregsEx.Execution.Compiled;
 
-// Prototype: runs a CoreKernelPlan without generating code. It honours the CoreKernel contract exactly as
-// CoreKernelLowering's expression tree does (same result codes, work count, capture slots and backtrack-stack
-// encoding), so the executors that wrap FEC or source-generated kernels wrap it unchanged. Needs no dynamic code: it
-// is NativeAOT- and trim-safe. Each plan node becomes one pre-decoded instruction whose opcode is specialized at
-// construction (direction, run kind, capture tracking, start-unit dispatch), so the dispatch loop does no per-node
-// policy work the lowering resolves when it builds the tree.
+// Runs a CoreKernelPlan without generating code, under the CoreKernel contract the source generator's emitted kernels
+// share (KernelEmitter): result codes, work count, capture slots and backtrack-stack encoding are the same, so the
+// kernel executors wrap either. Each plan node becomes one pre-decoded instruction whose opcode is specialized at
+// construction (direction, run kind, capture tracking, start-unit dispatch), so the dispatch loop does no per-node policy
+// work the emitter resolves when it writes the source.
 internal sealed class CoreKernelInterpreter
 {
-    // Backtrack-stack ids, identical to CoreKernelLowering's.
+    // Backtrack-stack ids, identical to the emitted kernels'.
     private const int Back = 1 << 20;
     private const int Look = 2 << 20;
     private const int Limit = 3 << 20;
@@ -154,7 +153,7 @@ internal sealed class CoreKernelInterpreter
         }
     }
 
-    // A CoreKernel delegate over this interpreter: the same shape the executors take from FEC or the source generator.
+    // A CoreKernel delegate over this interpreter: the same shape the executors take from the source generator.
     internal CoreKernel AsKernel() => Run;
 
     private Instr Decode(CoreKernelPlan plan, int i, Dictionary<int, int> openIndex)
@@ -323,7 +322,7 @@ internal sealed class CoreKernelInterpreter
                 break;
             case KernelOp.LookStart:
                 ins.Op = Op.LookStart;
-                // Count carries the frame id the lowering's FrameId(pc) gives.
+                // Count carries the frame id: a limit or look frame base plus the node.
                 ins.Count = ((n.Operand & LookFlags.Limit) != 0 ? Limit : Look) + i;
                 if ((n.Operand & LookFlags.Limit) != 0)
                 {
@@ -359,7 +358,7 @@ internal sealed class CoreKernelInterpreter
                 _sites[i] = targets;
                 break;
             case KernelOp.Jump:
-                // The lowering emits nothing for a Jump: control continues at Next.
+                // A Jump does nothing: control continues at Next.
                 ins.Op = Op.Nop;
                 break;
             case KernelOp.Match:
@@ -414,7 +413,7 @@ internal sealed class CoreKernelInterpreter
         }
     }
 
-    // CoreKernelLowering's Test: inline range compares up to MaxClassRangesInline ranges, otherwise MatchesBmpChar.
+    // The emitted kernels' class test: inline range compares up to MaxClassRangesInline ranges, otherwise MatchesBmpChar.
     private static bool TestClass(CharacterClass cls, int ch)
     {
         var ranges = cls.Ranges;
@@ -1359,22 +1358,28 @@ internal sealed class CoreKernelInterpreter
     }
 }
 
-// Prototype wiring: gives a pattern interpreter-run kernels through the same executors and entry point that source-generated
-// kernels use (RegexPattern.WithGeneratedKernels), so admission, limits, fallback and output are shared. Needs no dynamic
-// code. ExecutionBackend reports Compiled for the result, as it does for generated kernels.
-internal static class KernelInterpreterPatterns
+// Builds the interpreted kernels of a plan: the kernel tier Auto attaches. No code is generated, so it is NativeAOT- and
+// trim-safe on every target. The kernels are ordinary managed objects owned by the pattern and charged to its plan bytes.
+internal static class InterpretedKernels
 {
-    internal static bool TryApply(RegexPattern pattern, out RegexPattern? result)
+    // A conservative estimate of what both kernels retain: decoded instructions, per-node side tables and the search
+    // values they build.
+    internal static long EstimateBytes(CoreKernelPlan plan) => 512L + (long)plan.Nodes.Length * 160 * 2;
+
+    internal static bool TryCreate(CoreKernelPlan plan, long maxAdditionalBytes, out CoreKernel? plain, out CoreKernel? capture,
+        out long bytes, out string reason)
     {
-        result = null;
-        if (!KernelPlanner.TryPlan(pattern, out var plan, out _) || plan is null)
+        plain = capture = null;
+        bytes = EstimateBytes(plan);
+        if (bytes > maxAdditionalBytes)
         {
+            reason = "The interpreted kernel exceeds the pattern plan memory limit.";
             return false;
         }
 
-        var plain = new CoreKernelInterpreter(plan, trackCaptures: false).AsKernel();
-        var capture = plan.GroupCount == 1 ? plain : new CoreKernelInterpreter(plan, trackCaptures: true).AsKernel();
-        result = pattern.WithGeneratedKernels(plan.Fingerprint(), plain, capture);
-        return !ReferenceEquals(result, pattern);
+        plain = new CoreKernelInterpreter(plan, trackCaptures: false).AsKernel();
+        capture = plan.GroupCount == 1 ? plain : new CoreKernelInterpreter(plan, trackCaptures: true).AsKernel();
+        reason = string.Empty;
+        return true;
     }
 }

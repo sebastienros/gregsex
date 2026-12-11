@@ -16,8 +16,10 @@ internal enum AcceleratorKind
     LazyDfa,
     /// <summary>Static table/SearchValues class scanning inside the reference or another accelerator.</summary>
     Tables,
-    /// <summary>Delegates produced by explicit or guarded runtime compilation.</summary>
-    Compiled
+    /// <summary>Kernels the source generator emitted for the lowered plan ([GeneratedPattern]).</summary>
+    Compiled,
+    /// <summary>Auto's interpreted kernels over the lowered plan; no code is generated.</summary>
+    Kernel
 }
 
 [Flags]
@@ -29,10 +31,11 @@ internal enum AcceleratorSwitches
     BoundedBacktracker = 4,
     LazyDfa = 8,
     Tables = 16,
-    Compiled = 32,
+    Kernels = 32,
     // Interpreter-level accelerators; none emits code, so all are NativeAOT-safe.
     Semantic = Literal | OnePass | BoundedBacktracker | LazyDfa | Tables,
-    All = Semantic | Compiled
+    // Auto: the semantic accelerators and the kernel tier (interpreted kernels). Still no code generation.
+    All = Semantic | Kernels
 }
 
 /// <summary>Why an accelerator is not used for a pattern or a search. Never an error by itself.</summary>
@@ -98,14 +101,14 @@ internal static class AcceleratorWork
     }
 }
 
-/// <summary>Frozen expression-lowering limits, checked before FastExpressionCompiler runs.</summary>
+/// <summary>Frozen kernel-planning limits: plan nodes, depth and estimated kernel size.</summary>
 internal readonly record struct LoweringLimits(int MaxNodes, int MaxDepth, int MaxEstimatedCodeBytes)
 {
     internal static LoweringLimits Default { get; } = new(MaxNodes: 8192, MaxDepth: 64, MaxEstimatedCodeBytes: 256 * 1024);
     internal bool IsValid => MaxNodes > 0 && MaxDepth > 0 && MaxEstimatedCodeBytes > 0;
 }
 
-// Direct span delegates. The lowered tree takes spans, a RunState and caller-owned output as parameters;
+// Direct span delegates. Kernels take spans, a RunState and caller-owned output as parameters;
 // closures may capture only immutable plan data. DynamicInvoke, object[] arguments, boxing, input copies and
 // captured spans or workspaces are prohibited. ref-struct parameters are legal in custom delegate types.
 internal delegate RegexSearchStatus Utf16SearchKernel(ReadOnlySpan<char> input, int startAt,
@@ -113,15 +116,3 @@ internal delegate RegexSearchStatus Utf16SearchKernel(ReadOnlySpan<char> input, 
 
 internal delegate RegexSearchStatus ByteSearchKernel(ReadOnlySpan<byte> input, int startAt,
     SearchOperation operation, ref RunState state, Span<RegexCapture> groups, out RegexMatchRange match);
-
-#if !GREGSEX_GENERATOR
-// Plan-to-expression lowering plus the guarded FastExpressionCompiler adapter. Implementations live in
-// Execution/Compiled and never appear in a public signature. A false result is a known ineligibility
-// (explicit Compile reports NotSupportedException; Auto keeps the interpreted/accelerated executor).
-// Defective trees, invalid emitted code and resource exhaustion are failures, never fallbacks.
-internal interface ICompiledPlanLowering
-{
-    bool TryLower(IRegularExecutor reference, in LoweringLimits limits,
-        out IAcceleratedExecutor? compiled, out AcceleratorFallbackReason reason);
-}
-#endif

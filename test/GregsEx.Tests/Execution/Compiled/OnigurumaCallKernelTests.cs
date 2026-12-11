@@ -6,20 +6,22 @@ using Xunit;
 
 namespace GregsEx.Tests.Execution.Compiled;
 
-// Subexpression calls (\g<name>) in the Oniguruma kernels, on both tiers (Compile() and the generator's emitted source):
+// Subexpression calls (\g<name>) in the Oniguruma kernels, on both tiers (interpreted kernels and the generator's emitted source):
 // the interpreter is the oracle. The C# grammar of VS Code is the motivating case: its declaration patterns call
 // type_name, type_args and tuple groups recursively, and TextMate hosts search them from every token boundary.
 public class OnigurumaCallKernelTests
 {
-    internal static readonly OnigurumaCompileOptions Options = OnigurumaCompileOptions.TextMate;
+    // TextMate's limits, Interpreted: the oracle runs the matcher alone; WithInterpretedKernels and generated kernels add kernels.
+    private static readonly OnigurumaCompileOptions Options = new(OnigurumaCompileOptions.TextMate.Limits,
+        OnigurumaCompileOptions.TextMate.DefaultMatchLimits, RegexExecutionMode.Interpreted);
     private const int TextMate = 8; // OnigurumaOptions.CaptureGroup
 
     private static readonly Lazy<JsonNode> Fixture = new(() => JsonNode.Parse(File.ReadAllText(Path.Combine(CorpusDirectory(), "csharp-subexp-calls.json")))!);
 
-    internal static IEnumerable<(string Rule, string Pattern)> GrammarPatterns()
+    private static IEnumerable<(string Rule, string Pattern)> GrammarPatterns()
         => Fixture.Value["patterns"]!.AsArray().Select(p => (p!["rule"]!.GetValue<string>(), p["pattern"]!.GetValue<string>()));
 
-    internal static string[] Subjects() => Fixture.Value["subjects"]!.AsArray().Select(s => s!.GetValue<string>()).ToArray();
+    private static string[] Subjects() => Fixture.Value["subjects"]!.AsArray().Select(s => s!.GetValue<string>()).ToArray();
 
     public static IEnumerable<TheoryDataRow<string>> Rules() => GrammarPatterns().Select(p => new TheoryDataRow<string>(p.Rule));
 
@@ -43,8 +45,8 @@ public class OnigurumaCallKernelTests
     // Every search a tokenizer could make: each subject from every offset, captures and the plain outcome.
     private static int Compare(OnigurumaPattern oracle, OnigurumaPattern kernels, IEnumerable<string> subjects, string name)
     {
-        Assert.Equal(RegexExecutionBackend.Interpreted, oracle.ExecutionBackend);
-        Assert.Equal(RegexExecutionBackend.Compiled, kernels.ExecutionBackend);
+        Assert.False(oracle.HasKernels);
+        Assert.True(kernels.HasKernels);
         var expectedSpace = oracle.CreateWorkspace();
         var actualSpace = kernels.CreateWorkspace();
         var expectedGroups = new RegexCapture[oracle.GroupCount];
@@ -83,7 +85,7 @@ public class OnigurumaCallKernelTests
     {
         var source = GrammarPatterns().First(p => p.Rule == rule).Pattern;
         var oracle = OnigurumaPattern.Parse(source, RegexProfiles.OnigurumaTextMate, Options);
-        var compiled = oracle.Compile();
+        var compiled = oracle.WithInterpretedKernels();
         Assert.True(Compare(oracle, compiled, Subjects(), rule) > 1000);
     }
 
@@ -109,7 +111,7 @@ public class OnigurumaCallKernelTests
     {
         var patterns = GrammarPatterns().Select(p => OnigurumaPattern.Parse(p.Pattern, RegexProfiles.OnigurumaTextMate, Options)).ToList();
         var oracle = new OnigurumaScanner(patterns);
-        var scanner = new OnigurumaScanner(patterns.Select(p => p.Compile()).ToList());
+        var scanner = new OnigurumaScanner(patterns.Select(p => p.WithInterpretedKernels()).ToList());
         foreach (var subject in Subjects())
         {
             for (var at = 0; at <= subject.Length; at++)
@@ -178,7 +180,7 @@ public class OnigurumaCallKernelTests
     public void ShapesAgreeWithTheInterpreterOnBothTiers(string pattern, string subject)
     {
         var oracle = OnigurumaPattern.Parse(pattern, RegexProfiles.OnigurumaTextMate, Options);
-        Compare(oracle, oracle.Compile(), [subject], pattern);
+        Compare(oracle, oracle.WithInterpretedKernels(), [subject], pattern);
         var (fingerprint, plain, capture) = GeneratedShapes.Value[pattern];
         Compare(oracle, oracle.WithGeneratedKernels(fingerprint, plain, capture), [subject], pattern);
     }
@@ -188,7 +190,7 @@ public class OnigurumaCallKernelTests
     {
         // The kernel's step budget ends the attempt and the interpreter decides, so the limit status is its own.
         var oracle = OnigurumaPattern.Parse(@"(?<t>a(?:\g<t>|a)*b)", RegexProfiles.OnigurumaTextMate, Options);
-        var compiled = oracle.Compile();
+        var compiled = oracle.WithInterpretedKernels();
         var subject = new string('a', 40);
         Assert.Equal(RegexSearchStatus.LimitExceeded, oracle.CreateWorkspace().Find(subject, 0, out _));
         Assert.Equal(RegexSearchStatus.LimitExceeded, compiled.CreateWorkspace().Find(subject, 0, out _));
@@ -197,7 +199,7 @@ public class OnigurumaCallKernelTests
     [Fact]
     public void ACallWhoseLoopBodyCanBeEmptyStaysOnTheInterpreter()
     {
-        Assert.Throws<NotSupportedException>(() => OnigurumaPattern.Parse(@"(?<n>a?)\g<n>*", RegexProfiles.OnigurumaTextMate).Compile());
+        Assert.Throws<NotSupportedException>(() => OnigurumaPattern.Parse(@"(?<n>a?)\g<n>*", RegexProfiles.OnigurumaTextMate).WithInterpretedKernels());
     }
 
     private static string CorpusDirectory([CallerFilePath] string path = "")

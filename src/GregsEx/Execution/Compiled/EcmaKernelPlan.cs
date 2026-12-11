@@ -7,7 +7,7 @@ using GregsEx.IR;
 namespace GregsEx.Execution.Compiled;
 
 // ECMAScript front end of the kernel framework: translates the immutable semantic tree into the same backtracking
-// instruction graph the RegularCore front end produces, so one lowering (FEC) and one emitter (C#) serve both.
+// instruction graph the RegularCore front end produces, so one kernel interpreter and one emitter (C#) serve both.
 // Case-insensitivity and Unicode data are resolved here, once, into plain BMP classes; the kernel never sees them.
 // Lookarounds are atomic frames around their body; a lookbehind body is generated in reverse with backward-reading
 // consumers, as the interpreter matches it right to left. Constructs without a faithful instruction-graph image

@@ -6,8 +6,8 @@ namespace GregsEx.Tests.Execution.Compiled;
 // Interpreted mode is the oracle: the compiled backend must reach the identical result for every operation.
 public class CompiledDifferentialTests
 {
-    // Patterns whose programs have no hand-written accelerated path, so Compile() lowers them.
-    internal static readonly string[] Patterns =
+    // Patterns whose programs have no hand-written accelerated path, so the kernel planner lowers them.
+    private static readonly string[] Patterns =
     [
         "(the|and|of) ([a-z]+)", "[a-z]+(ing|ed)", "(ERROR|WARN) ([a-z]+)", "(wi|ri)n[a-z]*", "t[a-z]*e", "(a|b)*c",
         "ab(c|d)e", "a(b)*c", "(ab)+c", "(a)(b)(c)", ".b", "[^a]b", "(é|a)b", "(a?)(b?)c", "((a)|b)+c",
@@ -19,7 +19,7 @@ public class CompiledDifferentialTests
     private static readonly string[] Alphabet =
         ["a", "b", "c", "d", "e", "x", "y", "z", "\n", "é", "😀", "ab", "abc", "the ", "and ", "of ", "ing", "ed ", "ERROR ", "WARN ", "win", "rin", " ", "q"];
 
-    internal static IEnumerable<string> Inputs(bool lone)
+    private static IEnumerable<string> Inputs(bool lone)
     {
         var random = new Random(20261114);
         yield return "";
@@ -63,7 +63,7 @@ public class CompiledDifferentialTests
     private static RegexPattern? TryCompile(RegexPattern interpreted)
     {
         try
-        { return interpreted.Compile(); }
+        { return interpreted.WithInterpretedKernels(); }
         catch (NotSupportedException) { return null; }
     }
 
@@ -81,7 +81,7 @@ public class CompiledDifferentialTests
             return;
         }
 
-        Assert.Equal(RegexExecutionBackend.Compiled, compiled.ExecutionBackend);
+        Assert.True(compiled.HasKernels);
         var oracleSpace = oracle.CreateWorkspace();
         var space = compiled.CreateWorkspace();
         var expectedGroups = new RegexCapture[oracle.GroupCount];

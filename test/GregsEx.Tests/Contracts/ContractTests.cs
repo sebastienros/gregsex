@@ -30,7 +30,7 @@ public class ContractTests
     {
         var options = new RegexCompileOptions();
         Assert.Equal(RegexInputKind.Utf16, options.InputKind);
-        Assert.Equal(RegexExecutionMode.Interpreted, options.ExecutionMode);
+        Assert.Equal(RegexExecutionMode.Auto, options.ExecutionMode);
         Assert.Equal(65_536, options.Limits.MaxPatternUnits);
         Assert.Equal(256, options.Limits.MaxNestingDepth);
         Assert.Equal(1_000_000, options.Limits.MaxInstructions);

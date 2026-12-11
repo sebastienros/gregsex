@@ -240,9 +240,11 @@ public class ApiTests
         Assert.Equal(RegexSearchStatus.Match, pattern.CreateWorkspace().IsMatch(new string('S', 50)));
     }
 
+    // The matcher's own work accounting is under test: Interpreted keeps Auto's kernels (which skip the redundant starts
+    // and so finish this search within the limit) out of it.
     private static OnigurumaPattern Bounded(string source, long maxWork)
         => OnigurumaPattern.Parse(source, RegexProfiles.Oniguruma,
-            new OnigurumaCompileOptions(defaultMatchLimits: new RegexMatchLimits(maxWork: maxWork)));
+            new OnigurumaCompileOptions(defaultMatchLimits: new RegexMatchLimits(maxWork: maxWork), executionMode: RegexExecutionMode.Interpreted));
 
     [Fact]
     public void WorkIsBoundedPerSearchAcrossStarts()

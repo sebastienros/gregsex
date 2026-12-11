@@ -3,15 +3,9 @@ using Xunit;
 
 namespace GregsEx.Tests.Performance.Release;
 
-[Collection("AutoCompilationSwitch")]
+[Collection(GregsEx.Tests.Integration.Acceleration.AllocationSensitiveCollection.Name)]
 public sealed partial class ReleaseAllocationMatrixTests
 {
-    private readonly struct AutoSwitchScope : IDisposable
-    {
-        public AutoSwitchScope(bool enabled) => AppContext.SetSwitch(CompilationContract.AutoCompilationSwitch, enabled);
-        public void Dispose() => AppContext.SetSwitch(CompilationContract.AutoCompilationSwitch, false);
-    }
-
     [GeneratedPattern("((a)|b)+c")]
     private static partial RegexPattern GenCore();
 
@@ -42,7 +36,6 @@ public sealed partial class ReleaseAllocationMatrixTests
     [MemberData(nameof(ProfileNames))]
     public void AllProfilesPreserveWorkspaceCapacityAndResourceStabilityAcrossModes(string profileName)
     {
-        using var _ = new AutoSwitchScope(true);
         if (profileName == "POSIX")
         {
             VerifyPosixStability(RegexExecutionMode.Interpreted);
@@ -65,7 +58,7 @@ public sealed partial class ReleaseAllocationMatrixTests
 
         var interp = RegexPattern.Parse("((a)|b)+c", profile, new(RegexInputKind.Utf16, RegexExecutionMode.Interpreted));
         var auto = RegexPattern.Parse("((a)|b)+c", profile, new(RegexInputKind.Utf16, RegexExecutionMode.Auto));
-        var compiled = interp.Compile();
+        var compiled = interp.WithInterpretedKernels();
         var generated = profileName switch
         {
             "RegularCore" => GenCore(),
@@ -77,8 +70,12 @@ public sealed partial class ReleaseAllocationMatrixTests
         };
 
         Assert.Equal(RegexExecutionBackend.Interpreted, interp.ExecutionBackend);
-        Assert.Equal(RegexExecutionBackend.Compiled, auto.ExecutionBackend);
-        Assert.Equal(RegexExecutionBackend.Compiled, compiled.ExecutionBackend);
+        Assert.False(interp.HasKernels);
+        // Auto and the kernel tier run interpreted kernels (no code generated); only generated kernels report Compiled.
+        Assert.Equal(RegexExecutionBackend.Interpreted, auto.ExecutionBackend);
+        Assert.True(auto.HasKernels);
+        Assert.Equal(RegexExecutionBackend.Interpreted, compiled.ExecutionBackend);
+        Assert.True(compiled.HasKernels);
         Assert.Equal(RegexExecutionBackend.Compiled, generated.ExecutionBackend);
         Assert.True(auto.RetainedBytes > interp.RetainedBytes);
         Assert.True(compiled.RetainedBytes > interp.RetainedBytes);
@@ -138,7 +135,6 @@ public sealed partial class ReleaseAllocationMatrixTests
     [Fact]
     public void FallbackBackreferencePathsPreserveCapacityAndResourceStability()
     {
-        using var _ = new AutoSwitchScope(true);
         RegexProfile[] profiles =
         [
             new EcmaScriptProfile(),

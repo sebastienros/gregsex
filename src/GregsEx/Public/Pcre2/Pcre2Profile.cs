@@ -176,11 +176,11 @@ public sealed record Pcre2CompileOptions
     public RegexCompileLimits Limits { get; }
     /// <summary>Retained operation safety ceilings.</summary>
     public Pcre2MatchLimits DefaultMatchLimits { get; }
-    /// <summary>Execution preference; interpreted and Auto modes remain AOT-safe.</summary>
+    /// <summary>Execution preference: Auto (the default) or the Interpreted reference. Both are AOT-safe.</summary>
     public RegexExecutionMode ExecutionMode { get; }
     /// <summary>Create immutable bounded options.</summary>
     public Pcre2CompileOptions(RegexCompileLimits? limits = null, Pcre2MatchLimits? defaultMatchLimits = null,
-        RegexExecutionMode executionMode = RegexExecutionMode.Interpreted)
+        RegexExecutionMode executionMode = RegexExecutionMode.Auto)
     {
         if (!Enum.IsDefined(executionMode))
         {

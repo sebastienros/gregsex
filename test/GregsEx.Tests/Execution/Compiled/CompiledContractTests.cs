@@ -1,5 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
-using System.Reflection;
 using Xunit;
 
 namespace GregsEx.Tests.Execution.Compiled;
@@ -15,26 +13,23 @@ public class CompiledContractTests
     private static string Text(int repeats) => string.Concat(Enumerable.Repeat("xx ERROR failed WARN slow ", repeats));
 
     [Fact]
-    public void CompileIsAnnotatedWithTheFrozenContractMessages()
-    {
-        var method = typeof(RegexPattern).GetMethod("Compile", BindingFlags.Public | BindingFlags.Instance)!;
-        Assert.Equal(CompilationContract.RequiresDynamicCodeMessage, method.GetCustomAttribute<RequiresDynamicCodeAttribute>()!.Message);
-        Assert.Equal(CompilationContract.RequiresUnreferencedCodeMessage, method.GetCustomAttribute<RequiresUnreferencedCodeAttribute>()!.Message);
-        Assert.Equal(typeof(RegexPattern), method.ReturnType);
-    }
-
-    [Fact]
-    public void CompileReportsBackendAndLeavesTheSourcePatternInterpreted()
+    public void KernelTierLeavesTheSourcePatternInterpretedAndChargesItsBytes()
     {
         var interpreted = Interpreted();
-        Assert.Equal(RegexExecutionBackend.Interpreted, interpreted.ExecutionBackend);
-        var compiled = interpreted.Compile();
-        Assert.NotSame(interpreted, compiled);
-        Assert.Equal(RegexExecutionBackend.Compiled, compiled.ExecutionBackend);
-        Assert.Equal(RegexExecutionBackend.Interpreted, interpreted.ExecutionBackend);
-        Assert.Same(compiled, compiled.Compile());
-        Assert.Equal(interpreted.GroupCount, compiled.GroupCount);
-        Assert.Equal(interpreted.MatchLimits, compiled.MatchLimits);
+        Assert.False(interpreted.HasKernels);
+        var kernels = interpreted.WithInterpretedKernels();
+        Assert.NotSame(interpreted, kernels);
+        Assert.True(kernels.HasKernels);
+        Assert.False(interpreted.HasKernels);
+        // No code is generated: interpreted kernels report the Interpreted backend.
+        Assert.Equal(RegexExecutionBackend.Interpreted, kernels.ExecutionBackend);
+        Assert.Same(kernels, kernels.WithInterpretedKernels());
+        Assert.Equal(interpreted.GroupCount, kernels.GroupCount);
+        Assert.Equal(interpreted.MatchLimits, kernels.MatchLimits);
+        Assert.True(kernels.RetainedBytes > interpreted.RetainedBytes);
+        var auto = RegexPattern.Parse(Pattern, new RegularCoreProfile());
+        Assert.True(auto.HasKernels);
+        Assert.Equal(kernels.RetainedBytes, auto.RetainedBytes);
     }
 
     [Theory]
@@ -42,13 +37,13 @@ public class CompiledContractTests
     [InlineData("([a-z]+)=([a-z0-9]+)")]
     [InlineData("^[a-z ]+$")]
     public void PatternsServedByAcceleratedFastPathsAreNotCompiled(string pattern)
-        => Assert.Throws<NotSupportedException>(() => Interpreted(pattern).Compile());
+        => Assert.Throws<NotSupportedException>(() => Interpreted(pattern).WithInterpretedKernels());
 
     [Theory]
     [InlineData("(a*)*b")]
     [InlineData("(a|b*)*c")]
     public void ProgramsWithEpsilonCyclesAreNotCompiled(string pattern)
-        => Assert.Throws<NotSupportedException>(() => Interpreted(pattern).Compile());
+        => Assert.Throws<NotSupportedException>(() => Interpreted(pattern).WithInterpretedKernels());
 
     [Fact]
     public void PosixIsNotCompiledBecauseItIsLeftmostLongest()
@@ -62,7 +57,7 @@ public class CompiledContractTests
         Assert.Equal(RegexSearchStatus.Match, core.Find("ab", 0, out var coreRange));
         Assert.Equal(1, coreRange.Length);
 
-        var ex = Assert.Throws<NotSupportedException>(() => posix.Compile());
+        var ex = Assert.Throws<NotSupportedException>(() => posix.WithInterpretedKernels());
         Assert.Contains("leftmost-longest", ex.Message);
     }
 
@@ -70,13 +65,13 @@ public class CompiledContractTests
     public void OtherFlavorsAreNotCompiled()
     {
         var ecma = RegexPattern.Parse(Pattern, new EcmaScriptProfile(), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Interpreted));
-        Assert.Throws<NotSupportedException>(() => ecma.Compile());
+        Assert.Throws<NotSupportedException>(() => ecma.WithInterpretedKernels());
     }
 
     [Fact]
     public void MatchingAllocatesNothing()
     {
-        var compiled = Interpreted().Compile();
+        var compiled = Interpreted().WithInterpretedKernels();
         var space = compiled.CreateWorkspace();
         var text = Text(200);
         var groups = new RegexCapture[compiled.GroupCount];
@@ -106,7 +101,7 @@ public class CompiledContractTests
     {
         var text = Text(40);
         var oracle = Interpreted().CreateWorkspace();
-        var compiledSpace = Interpreted().Compile().CreateWorkspace();
+        var compiledSpace = Interpreted().WithInterpretedKernels().CreateWorkspace();
         foreach (var work in new long[] { 1, 2, 5, 17, 100, 400, 1000, 5000, 20000, 100000, 10_000_000 })
         {
             var options = new RegexMatchOptions { Limits = new RegexMatchLimits(work, 1 << 20) };
@@ -126,7 +121,7 @@ public class CompiledContractTests
     public void ConstrainedRunsHonourCancellationAndDeadlineLikeTheInterpreter()
     {
         var text = Text(2000);
-        var compiledSpace = Interpreted().Compile().CreateWorkspace();
+        var compiledSpace = Interpreted().WithInterpretedKernels().CreateWorkspace();
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
         Assert.Equal(RegexSearchStatus.Cancelled, compiledSpace.Find(text, 0, out _, new RegexMatchOptions { CancellationToken = cancelled.Token }));
@@ -153,7 +148,7 @@ public class CompiledContractTests
     public void TinyTimeoutAbortsACompiledScanWithTimedOut()
     {
         var text = Text(200_000);
-        var compiled = Interpreted().Compile().CreateWorkspace();
+        var compiled = Interpreted().WithInterpretedKernels().CreateWorkspace();
         var options = new RegexMatchOptions { Timeout = TimeSpan.FromTicks(1) };
         Assert.Equal(RegexSearchStatus.TimedOut, compiled.Find(text, 0, out _, options));
         Assert.Equal(RegexSearchStatus.Match, compiled.Find(text, 0, out _, new RegexMatchOptions { Timeout = TimeSpan.FromMinutes(1) }));
@@ -165,7 +160,7 @@ public class CompiledContractTests
         var text = new string('a', 5000) + "b";
         var limits = new RegexMatchLimits(1_000_000_000, 1 << 26);
         var oracle = Interpreted("(a|aa)*c", limits).CreateWorkspace();
-        var compiledSpace = Interpreted("(a|aa)*c", limits).Compile().CreateWorkspace();
+        var compiledSpace = Interpreted("(a|aa)*c", limits).WithInterpretedKernels().CreateWorkspace();
         var expected = oracle.Find(text, 0, out var expectedRange);
         var actual = compiledSpace.Find(text, 0, out var actualRange);
         Assert.Equal(expected, actual);
@@ -175,7 +170,7 @@ public class CompiledContractTests
     [Fact]
     public async Task OneCompiledPatternServesConcurrentWorkspaces()
     {
-        var compiled = Interpreted().Compile();
+        var compiled = Interpreted().WithInterpretedKernels();
         var text = Text(50);
         var oracle = Interpreted().CreateWorkspace();
         oracle.Find(text, 0, out var expected);
@@ -201,22 +196,5 @@ public class CompiledContractTests
         // The only public compiled-backend types are the ABI of source-generated patterns, and they stay hidden from IntelliSense.
         Assert.All(generatedCodeAbi, t => Assert.Contains(t.GetCustomAttributes(typeof(System.ComponentModel.EditorBrowsableAttribute), false),
             a => ((System.ComponentModel.EditorBrowsableAttribute)a).State == System.ComponentModel.EditorBrowsableState.Never));
-    }
-
-    [Fact]
-    public void CompiledPatternsReserveFromTheProcessWideKernelBudget()
-    {
-        // Other tests' compiled patterns release their reservations from finalizers at any time, so retry the observation.
-        var reserved = false;
-        RegexPattern compiled = null!;
-        for (var attempt = 0; attempt < 50 && !reserved; attempt++)
-        {
-            var before = GregsEx.Execution.Compiled.CompiledKernelBudget.LiveBytes;
-            compiled = Interpreted().Compile();
-            reserved = GregsEx.Execution.Compiled.CompiledKernelBudget.LiveBytes > before;
-        }
-        Assert.True(reserved);
-        GC.KeepAlive(compiled);
-        Assert.False(GregsEx.Execution.Compiled.CompiledKernelBudget.TryReserve(GregsEx.Execution.Compiled.CompiledKernelBudget.CeilingBytes + 1, out _));
     }
 }

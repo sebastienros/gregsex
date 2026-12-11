@@ -99,7 +99,8 @@ public sealed class PublicBoundaryTests
     public void WorkspaceBytesAndResolvedCeilingAdmittedBeforeInput(bool xpath)
     {
         var profile = Profile(xpath);
-        var p = RegexPattern.Parse("a", profile);
+        // The interpreter's own need: a limit below it leaves Auto no room for kernels either.
+        var p = RegexPattern.Parse("a", profile, new(executionMode: RegexExecutionMode.Interpreted));
         var need = RegexWorkspace.MetadataBytes + p.CaptureCapacity.RequiredBytes;
         var bounded = RegexPattern.Parse("a", profile, new(defaultMatchLimits: new(maxWorkspaceBytes: need - 1)));
         Assert.Throws<RegexExecutionException>(() => bounded.CreateWorkspace());
@@ -116,7 +117,8 @@ public sealed class PublicBoundaryTests
     [Fact]
     public void PublicFrameCeilingMatchesBindingAndSpareBuffersDoNotRaiseIt()
     {
-        var p = RegexPattern.Parse("(a|b)+", new XPathProfile());
+        // The interpreter's frame ceiling is under test; Auto's kernels keep no frames.
+        var p = RegexPattern.Parse("(a|b)+", new XPathProfile(), new(executionMode: RegexExecutionMode.Interpreted));
         var budget = new CompileBudget(new());
         Assert.True(XPathBinding.TryCreate("(a|b)+", new(), RegexInputKind.Utf16, ref budget, out var b, out _));
         Assert.Equal(b!.RequiredCapacity(SearchOperation.Captures), p.CaptureCapacity);
@@ -134,7 +136,8 @@ public sealed class PublicBoundaryTests
     public void PublicCompileWrapperLimitsAreCumulative(bool xpath)
     {
         var profile = Profile(xpath);
-        var p = RegexPattern.Parse("(a)+", profile);
+        // The plan alone: Auto adds kernels only within what the limit leaves, so they never make a parse fail.
+        var p = RegexPattern.Parse("(a)+", profile, new(executionMode: RegexExecutionMode.Interpreted));
         Assert.True(p.RetainedBytes > XmlUnicodeData.RetainedBytes + 320);
         Assert.False(RegexPattern.TryParse("(a)+".AsSpan(), profile, out var result, out var d,
             new(limits: new(maxPlanBytes: p.RetainedBytes - 1))));
@@ -192,7 +195,8 @@ public sealed class PublicBoundaryTests
         var small = Assert.Throws<RegexExecutionException>(() => XsdFunctions.IsValid("\0", "a", match: new()
         { Limits = new(maxWorkspaceBytes: 1), CancellationToken = new(true) }));
         Assert.Equal(RegexExecutionFailureCode.WorkspaceLimitExceeded, small.Failure.Code);
-        Assert.Equal(RegexWorkspace.MetadataBytes + RegexPattern.Parse("a", new XsdProfile()).BooleanCapacity.RequiredBytes,
+        // A one-shot membership test reserves the interpreter's workspace alone, without the kernels' stack.
+        Assert.Equal(RegexWorkspace.MetadataBytes + RegexPattern.Parse("a", new XsdProfile()).InterpreterCapacity(SearchOperation.Boolean).RequiredBytes,
             small.Failure.RequiredCapacity);
         Assert.Equal(XPathErrorCode.FORX0001, Assert.Throws<XPathRegexException>(() => XPathFunctions.Replace("\0", "(", "$", "z")).Diagnostic.ErrorCode);
         Assert.Equal(XPathErrorCode.FORX0003, Assert.Throws<XPathRegexException>(() => XPathFunctions.Replace("", "a*", "$")).Diagnostic.ErrorCode);

@@ -31,9 +31,13 @@ public sealed class OnigurumaWorkspace
 
     internal OnigMatcher Matcher => _matcher;
 
-    internal OnigurumaWorkspace(OnigurumaPattern pattern)
+    // Whether searches may run the pattern's kernels; a one-shot convenience workspace leaves them to the matcher.
+    private readonly bool _kernels;
+
+    internal OnigurumaWorkspace(OnigurumaPattern pattern, bool kernels = true)
     {
         Pattern = pattern;
+        _kernels = kernels;
         _captures = new int[2 * pattern.GroupCount];
         _matcher.SetLimits(pattern.MatchLimits.MaxWork, pattern.MatchLimits.MaxWorkspaceBytes);
     }
@@ -86,7 +90,7 @@ public sealed class OnigurumaWorkspace
     {
         if (options.Limits is null && options.Timeout is null && !options.CancellationToken.CanBeCanceled)
         {
-            if (Pattern.PlainKernel is not null && OnigCompiledSearch.TryRun(Pattern, input, startAt, _captures, captures, ref _stack, out var status, out _lastWork))
+            if (_kernels && Pattern.PlainKernel is not null && OnigCompiledSearch.TryRun(Pattern, input, startAt, _captures, captures, ref _stack, out var status, out _lastWork))
             {
                 return status;
             }

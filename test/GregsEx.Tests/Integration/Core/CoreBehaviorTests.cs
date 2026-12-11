@@ -214,7 +214,8 @@ public class CoreBehaviorTests
         Assert.False(RegexPattern.TryParse("a"u8, new RegularCoreProfile(), out _, out d));
         Assert.Equal(RegexDiagnosticCode.UnsupportedRepresentation, d.Code);
         Assert.Equal(RegexOffsetUnit.Bytes, d.LocationUnit);
-        var p = RegexPattern.Parse("", new RegularCoreProfile());
+        // The plan alone: Auto adds kernels only within what the limit leaves, so they never make a parse fail.
+        var p = RegexPattern.Parse("", new RegularCoreProfile(), new(executionMode: RegexExecutionMode.Interpreted));
         Assert.False(RegexPattern.TryParse("".AsSpan(), new RegularCoreProfile(), out _, out d,
             new(limits: new(maxPlanBytes: p.RetainedBytes - 1))));
         Assert.Equal(RegexDiagnosticCode.PlanLimitExceeded, d.Code);

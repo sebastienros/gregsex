@@ -9,8 +9,8 @@ namespace GregsEx.Generator;
 /// <summary>
 /// Turns <c>[GeneratedPattern]</c> partial methods into patterns whose matching loop is C# emitted at build time. The
 /// generator runs the real GregsEx parser and kernel planner, so eligibility, benefit rules and semantics are those of
-/// <c>RegexPattern.Compile()</c>, but nothing is generated at run time: no dynamic code, no JIT-time memory growth, and it
-/// is compatible with trimming and NativeAOT.
+/// Auto's interpreted kernels, but the kernel is C# compiled with the application: no dynamic code, and it is compatible
+/// with trimming and NativeAOT.
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class PatternGenerator : IIncrementalGenerator

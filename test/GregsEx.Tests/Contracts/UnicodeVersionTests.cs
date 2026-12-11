@@ -114,12 +114,12 @@ public class UnicodeVersionTests
         foreach (var profile in profiles)
         {
             const string source = "(\uA7CE|a)+x";
-            var interpreted = RegexPattern.Parse(source, profile);
+            var interpreted = RegexPattern.Parse(source, profile, new(executionMode: RegexExecutionMode.Interpreted));
             Assert.Equal(added, interpreted.IsMatch("\uA7CFx"));
             Assert.Equal(added, RegexPattern.Parse(source, profile, new(executionMode: RegexExecutionMode.Auto)).IsMatch("\uA7CFx"));
 #if !GREGSEX_NETSTANDARD_ASSET
-            var compiled = interpreted.Compile();
-            Assert.Equal(RegexExecutionBackend.Compiled, compiled.ExecutionBackend);
+            var compiled = interpreted.WithInterpretedKernels();
+            Assert.True(compiled.HasKernels);
             Assert.Same(profile, compiled.Profile);
             Assert.Equal(added, compiled.IsMatch("\uA7CFx"));
             Assert.True(compiled.IsMatch("ax"));

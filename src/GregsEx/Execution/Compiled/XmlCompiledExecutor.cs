@@ -9,7 +9,7 @@ namespace GregsEx.Execution.Compiled;
 // XSD / XPath executor backed by a lowered kernel. The kernel is a pure match function over UTF-16 text; everything it does
 // not model re-enters the interpreter unchanged: UTF-8 subjects, invalid or astral text (the interpreter owns validation
 // diagnostics), invalid arguments, XSD starts other than 0, exhausted work budgets and abandoned backtracking.
-internal sealed class XmlCompiledExecutor : IRegularExecutor
+internal sealed class XmlCompiledExecutor : IRegularExecutor, IKernelExecutor
 {
     private const long StepsPerUnit = 32;
     private const long StepsBase = 16384;
@@ -22,7 +22,11 @@ internal sealed class XmlCompiledExecutor : IRegularExecutor
 
     private readonly RegexWorkspaceCapacity[] _capacities;
 
-    internal CompiledKernelBudget.Lease? Lease { get; init; }
+    // Bytes the interpreted kernels retain; zero for source-generated kernels, which are static code.
+    public long KernelBytes { get; init; }
+    // Whether the kernels are source-generated code (the Compiled backend) rather than an interpreted plan.
+    public bool Generated { get; init; }
+    IRegularExecutor IKernelExecutor.Fallback => _fallback;
     internal XmlWorkspaceExecutor Interpreter => _fallback;
 
     internal XmlCompiledExecutor(XmlWorkspaceExecutor fallback, CoreKernel plainKernel, CoreKernel captureKernel)

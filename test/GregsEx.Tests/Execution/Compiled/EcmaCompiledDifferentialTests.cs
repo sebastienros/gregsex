@@ -6,7 +6,7 @@ namespace GregsEx.Tests.Execution.Compiled;
 // The ECMAScript interpreter is the oracle for the compiled ECMAScript backend.
 public class EcmaCompiledDifferentialTests
 {
-    internal static readonly string[] Patterns =
+    private static readonly string[] Patterns =
     [
         "(the|and|of) ([a-z]+)", "[a-z]+(ing|ed)", "(ERROR|WARN) ([a-z]+)", "(wi|ri)n[a-z]*", "t[a-z]*e", "(a|b)*c",
         "ab(c|d)e", "a(b)*c", "(ab)+c", "(a)(b)(c)", ".b", "[^a]b", "(é|a)b", "(a?)(b?)c", "((a)|b)+c",
@@ -24,7 +24,7 @@ public class EcmaCompiledDifferentialTests
     private static readonly string[] Alphabet =
         ["a", "b", "c", "d", "e", "x", "y", "z", "\n", "\r", "\u2028", "é", "😀", "ab", "abc", "the ", "and ", "of ", "ing", "ed ", "ERROR ", "WARN ", "win", "rin", " ", "q", "K", "k", "\u212a", "\u017f", "S", "1", "_", "@x.com", "A", "B"];
 
-    internal static IEnumerable<string> Inputs()
+    private static IEnumerable<string> Inputs()
     {
         var random = new Random(20261115);
         yield return "";
@@ -71,7 +71,7 @@ public class EcmaCompiledDifferentialTests
     private static RegexPattern? TryCompile(RegexPattern interpreted)
     {
         try
-        { return interpreted.Compile(); }
+        { return interpreted.WithInterpretedKernels(); }
         catch (NotSupportedException) { return null; }
     }
 
@@ -89,7 +89,7 @@ public class EcmaCompiledDifferentialTests
             return;
         }
 
-        Assert.Equal(RegexExecutionBackend.Compiled, compiled.ExecutionBackend);
+        Assert.True(compiled.HasKernels);
         var oracleSpace = oracle.CreateWorkspace();
         var space = compiled.CreateWorkspace();
         var expectedGroups = new RegexCapture[oracle.GroupCount];
@@ -152,7 +152,7 @@ public class EcmaCompiledDifferentialTests
             // so it says nothing about how much of the rest the kernel covers.
             try
             {
-                oracle.Compile();
+                oracle.WithInterpretedKernels();
                 lowered++;
             }
             catch (NotSupportedException ex) when (ex.Message.Contains("accelerated direct plan", StringComparison.Ordinal))

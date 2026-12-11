@@ -18,7 +18,6 @@
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
     <EmbeddedResource Include="Contracts/CoreFixtures.json" LogicalName="GregsEx.CoreFixtures.json" />
     <Compile Include="../GregsEx.AotSmoke/UnicodeVersionSmoke.cs" Link="Contracts/UnicodeVersionSmoke.cs" />
-    <!-- netstandard2.0 has no runtime compilation (Compile() throws PlatformNotSupportedException there). -->
-    <Compile Remove="Execution/Compiled/**;Execution/Generated/GeneratorPlannerParityTests.cs" Condition="'$(GregsExTargetFramework)' == 'netstandard2.0'" />
+    <Compile Remove="Execution/Generated/GeneratorPlannerParityTests.cs" Condition="'$(GregsExTargetFramework)' == 'netstandard2.0'" />
   </ItemGroup>
 </Project>

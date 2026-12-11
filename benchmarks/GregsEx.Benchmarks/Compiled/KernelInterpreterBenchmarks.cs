@@ -10,20 +10,18 @@ public sealed record KernelTierScenario(string Flavor, string Name, string Patte
 }
 
 /// <summary>
-/// Prototype comparison of the kernel interpreter (CoreKernelInterpreter running the lowered CoreKernelPlan without
-/// generating code) against the tiers a caller has today: the reference interpreter, Auto without runtime compilation
-/// (what NativeAOT and trimmed applications get), FEC runtime compilation (JIT only) and [GeneratedPattern] kernels.
-/// Workload and text are CompiledShapeBenchmarks' (all matches over 64 KiB through RegexWorkspace.Find); the RegularCore
-/// shapes are CompiledShapeBenchmarks', the ECMAScript ones CompiledEcmaBenchmarks'. Setup cross-checks every engine
-/// against the reference interpreter. Run it on JIT and with --runtimes nativeaot10.0; under NativeAOT the FEC engine
-/// cannot run and reports NA.
+/// The kernel tier (Auto's interpreted kernels: CoreKernelInterpreter running the lowered CoreKernelPlan, no code
+/// generated) against the reference interpreter and [GeneratedPattern] kernels. Workload and text are
+/// CompiledShapeBenchmarks' (all matches over 64 KiB through RegexWorkspace.Find); the RegularCore shapes are
+/// CompiledShapeBenchmarks', the ECMAScript ones CompiledEcmaBenchmarks'. Setup cross-checks every engine against the
+/// reference interpreter. Run it on JIT and with --runtimes nativeaot10.0; every engine runs on both.
 /// </summary>
 [MemoryDiagnoser]
 [ShortRunJob]
 [Config(typeof(ShapeConfig))]
 public class KernelInterpreterBenchmarks
 {
-    public static readonly string[] Engines = ["interpreted", "auto-noncompiled", "kernel-interpreter", "fec-compiled", "source-generated"];
+    public static readonly string[] Engines = ["interpreted", "auto", "source-generated"];
 
     [ParamsSource(nameof(Scenarios))]
     public KernelTierScenario Scenario { get; set; } = null!;
@@ -73,8 +71,6 @@ public class KernelInterpreterBenchmarks
     public void Setup()
     {
         _text = CompiledShapeBenchmarks.BuildText();
-        // What NativeAOT and trimmed applications get: Auto never compiles at run time.
-        AppContext.SetSwitch(CompilationContract.AutoCompilationSwitch, false);
         var pattern = Create(Scenario);
         _workspace = pattern.CreateWorkspace(new(pattern.CaptureCapacity, allowGrowth: true));
         var oracle = Parse(Scenario.Flavor, Scenario.Pattern, Scenario.Flags, RegexExecutionMode.Interpreted);
@@ -93,15 +89,9 @@ public class KernelInterpreterBenchmarks
         {
             case "interpreted":
                 return Parse(s.Flavor, s.Pattern, s.Flags, RegexExecutionMode.Interpreted);
-            case "auto-noncompiled":
-                return Parse(s.Flavor, s.Pattern, s.Flags, RegexExecutionMode.Auto);
-            case "kernel-interpreter":
-                return KernelInterpreterPatterns.TryApply(Parse(s.Flavor, s.Pattern, s.Flags, RegexExecutionMode.Auto), out var kernels)
-                    ? kernels!
-                    : throw new InvalidOperationException($"{s}: the kernel planner declined the pattern.");
-            case "fec-compiled":
-                // Throws PlatformNotSupportedException under NativeAOT: the benchmark reports NA.
-                return Parse(s.Flavor, s.Pattern, s.Flags, RegexExecutionMode.Auto).Compile();
+            case "auto":
+                var auto = Parse(s.Flavor, s.Pattern, s.Flags, RegexExecutionMode.Auto);
+                return auto.HasKernels ? auto : throw new InvalidOperationException($"{s}: Auto attached no kernels.");
             case "source-generated":
                 return s.Flavor == "core" ? GeneratedShapes.Map[s.Pattern]() : GeneratedEcmaShapes.Map[(s.Pattern, s.Flags)]();
             default:

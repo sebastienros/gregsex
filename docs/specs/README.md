@@ -12,7 +12,7 @@
 | [PCRE2](pcre2.md) | Managed 10.46 standard8/16 profile and native-width host operations |
 | [Oniguruma](oniguruma.md) | Oniguruma 6.9.10 default (Ruby) syntax over UTF-16, as TextMate grammars use it |
 | [Acceleration](acceleration.md) | Eligibility, dispatch, fallback, and lowering interfaces |
-| [Compilation](compilation.md) | Optional FEC compilation, annotations, trimming, and package boundaries |
+| [Compilation](compilation.md) | Kernel tiers without runtime code generation: interpreted and generated kernels, trimming, and package boundaries |
 | [Performance](performance.md) | Workloads, controlled allocations, reproducibility, and thresholds |
 | [Verification](verification.md) | Semantic/resource tests, deployment checks, and build commands |
 

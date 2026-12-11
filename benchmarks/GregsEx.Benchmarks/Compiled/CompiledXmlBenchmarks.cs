@@ -30,7 +30,7 @@ public class CompiledXmlBenchmarks
         ("xpath-date", "xpath", "[0-9]{4}-[0-9]{2}-[0-9]{2}"),
     ];
 
-    public static readonly string[] Engines = ["gregsex-xml", "gregsex-xml-compiled", "bcl-interpreted", "bcl-compiled"];
+    public static readonly string[] Engines = ["gregsex-xml", "gregsex-xml-kernels", "bcl-interpreted", "bcl-compiled"];
 
     [ParamsSource(nameof(Scenarios))]
     public XmlScenario Scenario { get; set; } = null!;
@@ -129,9 +129,9 @@ public class CompiledXmlBenchmarks
         var limits = new RegexMatchLimits(20_000_000_000L, 1L << 30);
         RegexProfile profile = xsd ? new XsdProfile() : new XPathProfile();
         var parsed = RegexPattern.Parse(pattern, profile, new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Interpreted, defaultMatchLimits: limits));
-        if (engine == "gregsex-xml-compiled")
+        if (engine == "gregsex-xml-kernels")
         {
-            parsed = parsed.Compile();
+            parsed = parsed.WithInterpretedKernels();
         }
 
         var ws = parsed.CreateWorkspace(new(parsed.CaptureCapacity, allowGrowth: true));

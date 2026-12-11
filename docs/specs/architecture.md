@@ -38,7 +38,7 @@ A compile request explicitly identifies syntax/version, flags, text representati
 | `Execution/Posix/` | Tagged histories and POSIX disambiguation, BRE backreference verification | POSIX and core contracts |
 | `Execution/Pcre2/` | PCRE2-specific call frames, verbs, captures and advanced feature semantics | PCRE2 and VM contracts |
 | `Execution/Accelerated/` | Proven literal plans, one-pass analysis, bounded lazy DFA and safe capture recovery | All released semantics |
-| `Execution/Compiled/`, `Public/Compilation/` | Bounded plan-to-expression lowering, FastExpressionCompiler adapter and annotated Compile() entry point in GregsEx.dll, using the same validated plan contract | Acceleration contract |
+| `Execution/Compiled/`, `Public/Kernels/` | Bounded kernel planning, the kernel interpreter Auto attaches, the kernel executors, and the generated-kernel binding, using the same validated plan contract | Acceleration contract |
 
 Interfaces sit at compile/plan boundaries, not virtual calls per character. Start with separate character and byte kernels sharing metadata; use generic/static specialization only if it removes measured duplication without boxing, accidental transcoding or code-size damage.
 
@@ -64,11 +64,7 @@ POSIX requires POSIX selection, not a longest-match switch on the ordered engine
 
 Accelerator selection considers operation (`IsMatch`, ranges, captures), representation, features, sizes and measured thresholds. Literal-only search, proven one-pass capture execution, bounded lazy DFA, reverse start recovery and capture re-execution are optional strategies. Cache exhaustion falls back at a well-defined search checkpoint, with the same cumulative work budget and candidate priority. Repeated fallback must not restart work indefinitely. No optimization may turn a limit failure into no-match, lose capture context, skip an earlier candidate, or skip input validation.
 
-Both backends ship in one GregsEx package and GregsEx.dll. Runtime emission remains an internal module with an isolated compilation boundary. It consumes the same validated plan and budgets; it changes dispatch costs, not accepted syntax or meaning. Public `RegexPattern.Compile()` carries `RequiresDynamicCode`, checks runtime support for generating and compiling dynamic code, and fails clearly rather than falling back. Parse and ordinary search remain unannotated and AOT-safe. Auto invokes emission only behind runtime feature guards and may choose interpretation, with the actual backend reported.
-
-Use FastExpressionCompiler.Internal.src, pinned and private to the library build, with internal source compiled into GregsEx.dll. Lower plans to expression trees and invoke strongly typed span delegates; do not implement a GregsEx Reflection.Emit backend. Disable FEC's fallback to Expression.Compile. Known unsupported trees can make Auto use the reference interpreter; explicit Compile fails clearly. Tree depth/node counts and code size are bounded compilation resources. FEC's own dynamic emission remains subject to the same runtime guards.
-
-Keep FEC/expression-builder types, generated delegates and reflection metadata out of ordinary type initialization and unconditional dispatch registries. A separate compilation helper isolates loading/code generation; use a no-inline boundary when justified by startup evidence. Unreachable compiler code must be removable by trimming without a separate package. The library enables `IsAotCompatible`; scoped annotations contain the unsupported operation, while published consumer fixtures verify the safe surface. The inspected FEC source has RequiresUnreferencedCode annotations: Compile is explicitly trim-unsafe and Auto compilation is disabled for trimmed applications. A dynamic-code guard is not proof of trim safety; no blanket suppression or public annotation change substitutes for that qualification. Details and primary sources are in [the compilation specification](compilation.md).
+Every tier ships in one GregsEx package and GregsEx.dll, and none generates code at run time. The kernel tier consumes the same validated plan and budgets as the interpreter; it changes dispatch costs, not accepted syntax or meaning. Auto attaches interpreted kernels where the planner lowers a pattern and keeps the flavor executor otherwise; the source generator emits the same plan as C# at build time. No public member carries `RequiresDynamicCode` or `RequiresUnreferencedCode`, the library enables `IsAotCompatible`, and published NativeAOT and trimmed consumer fixtures verify the surface. GregsEx implements no Reflection.Emit, expression-tree or machine-code backend. Details are in [the compilation specification](compilation.md).
 
 ## Safety and memory policy
 
@@ -80,7 +76,7 @@ Keep immutable arrays owned for pattern lifetime. Workspaces own mutable arrays 
 
 ## Acceptance
 
-- **ARCH-01**: Contract samples compile and a single GregsEx library ships with IsAotCompatible enabled. Default and Auto paths publish/run without unguarded dynamic-code calls or an external regex engine; FEC source is internal, brings no shipped compiler DLL or transitive dependency, and is isolated behind the annotated compilation boundary and trimmed when unreachable. Its metadata use is qualified for the agreed trimmed JIT policy.
+- **ARCH-01**: Contract samples compile and a single GregsEx library ships with IsAotCompatible enabled. Every mode publishes/runs under NativeAOT and trimming without dynamic-code calls, a compiler dependency or an external regex engine.
 - **ARCH-02**: A pattern compiled once supports concurrent searches using separate workspaces with deterministic results; sharing a workspace concurrently is detected or explicitly rejected, and disposal/reuse behavior is tested.
 - **ARCH-03**: Every engine admission rule has positive/negative fixtures; a forced reference plan and each admitted optimization agree on status, ranges, captures and limits on the relevant corpus.
 - **ARCH-04**: Pattern/program/workspace/transition limits fail distinctly with checked capacity arithmetic; exhaustion leaves the workspace reusable and no rented storage leaked.

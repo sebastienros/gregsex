@@ -21,9 +21,7 @@ internal static partial class Program
 
     private static int Main()
     {
-        var dynamicCode = RuntimeFeature.IsDynamicCodeSupported;
-        var hasSwitch = AppContext.TryGetSwitch("GregsEx.RuntimeCompilation.Auto", out var autoEnabled);
-        Console.WriteLine($"TrimSmoke: dynamicCode={dynamicCode}; hasAutoSwitch={hasSwitch}; autoEnabled={autoEnabled}");
+        Console.WriteLine($"TrimSmoke: dynamicCode={RuntimeFeature.IsDynamicCodeSupported}");
 
         var autoOpts = new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Auto);
         var coreAuto = RegexPattern.Parse("((a)|b)+c", new RegularCoreProfile(), autoOpts);
@@ -33,17 +31,17 @@ internal static partial class Program
         var pcre2Auto = RegexPattern.Parse("((a)|b)+c", new Pcre2Profile(), autoOpts);
         var posixAuto = PosixFunctions.Parse("a|ab"u8, new PosixProfile(PosixDialect.Extended), new(RegexInputKind.Bytes, RegexExecutionMode.Auto));
 
-        // When published with PublishTrimmed=true (via GregsEx.targets), GregsEx.RuntimeCompilation.Auto is false
-        // and ILLink substitutes CompilationContract.IsAutoCompilationSwitchEnabled to false, so Auto stays Interpreted
-        // even on patterns ("((a)|b)+c") that Auto compiles under untrimmed JIT.
-        var expectedAuto = (!hasSwitch || autoEnabled) && dynamicCode
-            ? RegexExecutionBackend.Compiled
-            : RegexExecutionBackend.Interpreted;
-        Check(coreAuto.ExecutionBackend == expectedAuto, $"Trimmed Auto RegularCore expected {expectedAuto}, got {coreAuto.ExecutionBackend}");
-        Check(ecmaAuto.ExecutionBackend == expectedAuto, $"Trimmed Auto EcmaScript expected {expectedAuto}, got {ecmaAuto.ExecutionBackend}");
-        Check(xsdAuto.ExecutionBackend == expectedAuto, $"Trimmed Auto XSD expected {expectedAuto}, got {xsdAuto.ExecutionBackend}");
-        Check(xpathAuto.ExecutionBackend == expectedAuto, $"Trimmed Auto XPath expected {expectedAuto}, got {xpathAuto.ExecutionBackend}");
-        Check(pcre2Auto.ExecutionBackend == expectedAuto, $"Trimmed Auto PCRE2 expected {expectedAuto}, got {pcre2Auto.ExecutionBackend}");
+        // Auto runs interpreted kernels (no code is generated), trimmed or not: every Auto pattern reports the interpreter.
+        foreach (var (name, auto) in new[] { ("RegularCore", coreAuto), ("EcmaScript", ecmaAuto), ("XSD", xsdAuto), ("XPath", xpathAuto), ("PCRE2", pcre2Auto) })
+        {
+            Check(auto.ExecutionBackend == RegexExecutionBackend.Interpreted, $"Trimmed Auto {name} expected Interpreted, got {auto.ExecutionBackend}");
+            // A reusable workspace holds the kernels' stack, so this search runs the kernels.
+            using var space = auto.CreateWorkspace();
+            var groups = new RegexCapture[auto.GroupCount];
+            var subject = name == "XSD" ? "ababc" : name == "XPath" ? "xx ABABC yy" : "xx ababc yy";
+            Check(space.FindCaptures(subject, 0, groups, out var range) == RegexSearchStatus.Match
+                && range.Length == 5 && groups[0].Participated, $"Trimmed Auto {name} kernel captures");
+        }
 
         Check(posixAuto.ExecutionBackend == RegexExecutionBackend.Interpreted, "POSIX Auto should be Interpreted");
         Check(coreAuto.IsMatch("ababc") && !coreAuto.IsMatch("ababd"), "RegularCore Auto match");

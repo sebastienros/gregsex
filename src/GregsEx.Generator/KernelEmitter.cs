@@ -4,8 +4,8 @@ using GregsEx.IR;
 
 namespace GregsEx.Generator;
 
-// Emits the kernel CoreKernelLowering builds as an expression tree, but as C# source. Semantics are a line-for-line
-// mirror of the lowering; the output depends only on the public (hidden) KernelGuard struct of GregsEx.
+// Emits a CoreKernelPlan as C# source. Semantics are those CoreKernelInterpreter gives the same plan (result codes, work
+// counts, captures and backtrack-stack encoding); the output depends only on the public (hidden) KernelGuard struct of GregsEx.
 internal static class KernelEmitter
 {
     private const int Back = 1 << 20;

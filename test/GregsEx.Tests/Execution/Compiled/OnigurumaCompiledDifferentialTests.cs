@@ -10,12 +10,14 @@ namespace GregsEx.Tests.Execution.Compiled;
 // lowering models on their own.
 public class OnigurumaCompiledDifferentialTests
 {
-    private static readonly OnigurumaCompileOptions Options = OnigurumaCompileOptions.TextMate;
+    // TextMate's limits, Interpreted: the oracle runs the matcher alone; WithInterpretedKernels adds the kernel tier.
+    private static readonly OnigurumaCompileOptions Options = new(OnigurumaCompileOptions.TextMate.Limits,
+        OnigurumaCompileOptions.TextMate.DefaultMatchLimits, RegexExecutionMode.Interpreted);
 
     private static OnigurumaPattern? TryCompile(OnigurumaPattern interpreted)
     {
         try
-        { return interpreted.Compile(); }
+        { return interpreted.WithInterpretedKernels(); }
         catch (NotSupportedException) { return null; }
     }
 
@@ -56,7 +58,7 @@ public class OnigurumaCompiledDifferentialTests
             total++;
             OnigurumaPattern pattern;
             try
-            { pattern = oracle!.Compile(); }
+            { pattern = oracle!.WithInterpretedKernels(); }
             catch (NotSupportedException e)
             {
                 reasons[e.Message] = reasons.GetValueOrDefault(e.Message) + 1;
@@ -64,7 +66,7 @@ public class OnigurumaCompiledDifferentialTests
             }
 
             compiled++;
-            Assert.Equal(RegexExecutionBackend.Compiled, pattern.ExecutionBackend);
+            Assert.True(pattern.HasKernels);
             Assert.Equal(RegexExecutionBackend.Interpreted, oracle.ExecutionBackend);
             var expectedSpace = oracle.CreateWorkspace();
             var actualSpace = pattern.CreateWorkspace();
@@ -112,7 +114,7 @@ public class OnigurumaCompiledDifferentialTests
         }
 
         var compiled = patterns.Select(p => TryCompile(p) ?? p).ToList();
-        Assert.Contains(compiled, p => p.ExecutionBackend == RegexExecutionBackend.Compiled);
+        Assert.Contains(compiled, p => p.HasKernels);
         var oracle = new OnigurumaScanner(patterns);
         var scanner = new OnigurumaScanner(compiled);
         foreach (var subject in subjects.Distinct())
@@ -215,7 +217,7 @@ public class OnigurumaCompiledDifferentialTests
     [MemberData(nameof(KnownCases))]
     public void KnownResultsHoldOnBothTiers(string pattern, string input, int start, string expected)
     {
-        var oracle = OnigurumaPattern.Parse(pattern, RegexProfiles.OnigurumaTextMate);
+        var oracle = OnigurumaPattern.Parse(pattern, RegexProfiles.OnigurumaTextMate, Options);
         var compiled = TryCompile(oracle);
         foreach (var pat in new[] { oracle, compiled })
         {
@@ -235,7 +237,7 @@ public class OnigurumaCompiledDifferentialTests
     {
         foreach (var pattern in new[] { "(?<=(ab)|(b))c", "(?<=a+)b", "(?>a|ab)c", "a{2,3}+a", "(?:a|ab)++c", "\\Ga|b", "(?i)straße", "\\b\\w+\\b", "(?<!\\w)-\\w+\\b", "(?=\\[)", "(?<n>a)\\g<n>", "(?<t>\\((?:[^()]|\\g<t>)*\\))" })
         {
-            Assert.NotNull(TryCompile(OnigurumaPattern.Parse(pattern, RegexProfiles.OnigurumaTextMate)));
+            Assert.NotNull(TryCompile(OnigurumaPattern.Parse(pattern, RegexProfiles.OnigurumaTextMate, Options)));
         }
     }
 
@@ -244,15 +246,15 @@ public class OnigurumaCompiledDifferentialTests
     {
         foreach (var pattern in new[] { "(?<n>a)\\k<n>", "(a)(?(1)b|c)", "(?~a)", "a\\Kb", "\\y", "\\X", "(a*)*b", "😀", "(?<n>a?)\\g<n>*" })
         {
-            Assert.Null(TryCompile(OnigurumaPattern.Parse(pattern, RegexProfiles.OnigurumaTextMate)));
+            Assert.Null(TryCompile(OnigurumaPattern.Parse(pattern, RegexProfiles.OnigurumaTextMate, Options)));
         }
     }
 
     [Fact]
     public void SubjectsWithSurrogatesAndSearchesWithOptionsUseTheInterpreter()
     {
-        var oracle = OnigurumaPattern.Parse("(?<=.)[^a]+", RegexProfiles.OnigurumaTextMate);
-        var compiled = oracle.Compile();
+        var oracle = OnigurumaPattern.Parse("(?<=.)[^a]+", RegexProfiles.OnigurumaTextMate, Options);
+        var compiled = oracle.WithInterpretedKernels();
         var groups = new RegexCapture[1];
         foreach (var input in new[] { "😀bc", "a\uD800", "x😀" })
         {
@@ -272,10 +274,10 @@ public class OnigurumaCompiledDifferentialTests
         // A kernel is a search: it would run past the start that wins, to its own match or the end of the input. The
         // scanner attempts the pattern start by start instead, as it does an interpreted one, and stops at the first
         // match: the two scanners select, capture and run out of work alike, with and without kept results.
-        var first = OnigurumaPattern.Parse("a", RegexProfiles.OnigurumaTextMate);
-        var second = OnigurumaPattern.Parse("(x+x+)+(?=a)b", RegexProfiles.OnigurumaTextMate);
-        var compiled = second.Compile();
-        Assert.Equal(RegexExecutionBackend.Compiled, compiled.ExecutionBackend);
+        var first = OnigurumaPattern.Parse("a", RegexProfiles.OnigurumaTextMate, Options);
+        var second = OnigurumaPattern.Parse("(x+x+)+(?=a)b", RegexProfiles.OnigurumaTextMate, Options);
+        var compiled = second.WithInterpretedKernels();
+        Assert.True(compiled.HasKernels);
         var interpreted = new OnigurumaScanner([first, second]);
         var scanner = new OnigurumaScanner([first, compiled]);
         var line = "x.a.a" + new string('x', 10) + "a";

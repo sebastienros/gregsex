@@ -30,9 +30,12 @@ public sealed partial class RegexPattern
     public RegexProfile Profile { get; }
     /// <summary>The subject storage and offset representation.</summary>
     public RegexInputKind InputKind { get; }
-    /// <summary>Compiled when runtime-compiled or source-generated kernels are active; otherwise Interpreted.</summary>
+    /// <summary>
+    /// Compiled when source-generated kernels are active; otherwise Interpreted, including Auto's interpreted kernels,
+    /// since no code is generated at run time.
+    /// </summary>
     public RegexExecutionBackend ExecutionBackend
-        => Executor is GregsEx.Execution.Compiled.CompiledRegularExecutor or GregsEx.Execution.Compiled.EcmaCompiledExecutor or GregsEx.Execution.Compiled.XmlCompiledExecutor or GregsEx.Execution.Compiled.Pcre2CompiledExecutor ? RegexExecutionBackend.Compiled : RegexExecutionBackend.Interpreted;
+        => Executor is GregsEx.Execution.Compiled.IKernelExecutor { Generated: true } ? RegexExecutionBackend.Compiled : RegexExecutionBackend.Interpreted;
     /// <summary>The number of captures including group zero.</summary>
     public int GroupCount { get; }
     /// <summary>Conservative admitted plan bytes. First ECMAScript creation includes once-shared data.</summary>
@@ -49,11 +52,9 @@ public sealed partial class RegexPattern
         var resolved = executor ?? new ThompsonExecutor(program, ExecutionModePolicy.SwitchesFor(options.ExecutionMode));
         var retainedBytes = program.RetainedBytes + AdditionalPlanBytes;
         if (executor is null
-            && options.ExecutionMode == RegexExecutionMode.Auto
-            && CompilationContract.IsRuntimeCompilationAvailable
-            && CompilationContract.IsAutoCompilationSwitchEnabled)
+            && options.ExecutionMode == RegexExecutionMode.Auto)
         {
-            resolved = TryAutoCompile(resolved, options, ref retainedBytes);
+            resolved = TryAttachKernels(resolved, options, ref retainedBytes);
         }
         Executor = resolved;
         Profile = profile;
@@ -66,11 +67,9 @@ public sealed partial class RegexPattern
     internal RegexPattern(IEcmaExecutor executor, RegexCompileOptions options, long retainedBytes)
     {
         IRegularExecutor resolved = new EcmaWorkspaceExecutor(executor);
-        if (options.ExecutionMode == RegexExecutionMode.Auto
-            && CompilationContract.IsRuntimeCompilationAvailable
-            && CompilationContract.IsAutoCompilationSwitchEnabled)
+        if (options.ExecutionMode == RegexExecutionMode.Auto)
         {
-            resolved = TryAutoCompile(resolved, options, ref retainedBytes);
+            resolved = TryAttachKernels(resolved, options, ref retainedBytes);
         }
         Executor = resolved;
         Profile = executor.Program.Profile;
@@ -83,11 +82,9 @@ public sealed partial class RegexPattern
     internal RegexPattern(IXmlExecutor executor, RegexCompileOptions options, long retainedBytes)
     {
         IRegularExecutor resolved = new XmlWorkspaceExecutor(executor);
-        if (options.ExecutionMode == RegexExecutionMode.Auto
-            && CompilationContract.IsRuntimeCompilationAvailable
-            && CompilationContract.IsAutoCompilationSwitchEnabled)
+        if (options.ExecutionMode == RegexExecutionMode.Auto)
         {
-            resolved = TryAutoCompile(resolved, options, ref retainedBytes);
+            resolved = TryAttachKernels(resolved, options, ref retainedBytes);
         }
         Executor = resolved;
         Profile = executor.Program.Profile;
@@ -110,11 +107,9 @@ public sealed partial class RegexPattern
     internal RegexPattern(Pcre2Executor executor, Pcre2MatchLimits ceiling, RegexCompileOptions options, long retainedBytes)
     {
         IRegularExecutor resolved = new Pcre2WorkspaceExecutor(executor, ceiling);
-        if (options.ExecutionMode == RegexExecutionMode.Auto
-            && CompilationContract.IsRuntimeCompilationAvailable
-            && CompilationContract.IsAutoCompilationSwitchEnabled)
+        if (options.ExecutionMode == RegexExecutionMode.Auto)
         {
-            resolved = TryAutoCompile(resolved, options, ref retainedBytes);
+            resolved = TryAttachKernels(resolved, options, ref retainedBytes);
         }
         Executor = resolved;
         Profile = executor.Program.Profile;
@@ -272,14 +267,14 @@ public sealed partial class RegexPattern
     /// <summary>An allocating convenience boolean operation. Execution failures throw.</summary>
     public bool IsMatch(ReadOnlySpan<char> input)
     {
-        using var workspace = CreateWorkspace(new(BooleanCapacity));
+        using var workspace = CreateOneShotWorkspace(SearchOperation.Boolean);
         return BooleanResult(workspace.IsMatch(input), workspace.LastFailure);
     }
 
     /// <summary>An allocating convenience byte boolean operation. Execution failures throw.</summary>
     public bool IsMatch(ReadOnlySpan<byte> input)
     {
-        using var workspace = CreateWorkspace(new(BooleanCapacity));
+        using var workspace = CreateOneShotWorkspace(SearchOperation.Boolean);
         return BooleanResult(workspace.IsMatch(input), workspace.LastFailure);
     }
 

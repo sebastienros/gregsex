@@ -51,7 +51,7 @@ public partial class ReadmeBenchmarks
             yield return new(flavor, "Interpreted");
             if (flavor != "POSIX")
             {
-                yield return new(flavor, "Compiled");
+                yield return new(flavor, flavor == "BCL" ? "Compiled" : "Kernels");
                 yield return new(flavor, "SourceGenerated");
             }
         }
@@ -159,7 +159,7 @@ public partial class ReadmeBenchmarks
         var pattern = Scenario.Backend switch
         {
             "Interpreted" => RegexPattern.Parse(Pattern, profile, new(inputKind, RegexExecutionMode.Interpreted)),
-            "Compiled" => RegexPattern.Parse(Pattern, profile, new(inputKind, RegexExecutionMode.Interpreted)).Compile(),
+            "Kernels" => RegexPattern.Parse(Pattern, profile, new(inputKind, RegexExecutionMode.Interpreted)).WithInterpretedKernels(),
             "SourceGenerated" => Scenario.Flavor switch
             {
                 "RegularCore" => GeneratedCore(),
@@ -171,8 +171,9 @@ public partial class ReadmeBenchmarks
             },
             _ => throw new ArgumentOutOfRangeException(nameof(Scenario))
         };
-        var expectedBackend = Scenario.Backend == "Interpreted"
-            ? RegexExecutionBackend.Interpreted : RegexExecutionBackend.Compiled;
+        // Interpreted kernels generate no code and report the Interpreted backend; only generated kernels report Compiled.
+        var expectedBackend = Scenario.Backend == "SourceGenerated"
+            ? RegexExecutionBackend.Compiled : RegexExecutionBackend.Interpreted;
         var expectedGroups = Scenario.Flavor == "XSD" ? 1 : 3;
         if (pattern.ExecutionBackend != expectedBackend || pattern.GroupCount != expectedGroups ||
             pattern.Profile.Id != profile.Id || pattern.Profile.DataId != profile.DataId ||

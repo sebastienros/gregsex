@@ -17,6 +17,9 @@ public sealed class RegexWorkspace : IDisposable
     internal const long MetadataBytes = 128;
     private readonly RegexPattern _pattern;
     private readonly bool _allowGrowth;
+    // A one-shot convenience workspace: sized for, and admitted against, the flavor interpreter alone, so a pattern's
+    // kernels (and their backtrack stack) stay out of a search that is run once.
+    private readonly bool _interpreterOnly;
     private int[] _states = [];
     private int[] _captures = [];
     private int[] _scratch = [];
@@ -33,10 +36,11 @@ public sealed class RegexWorkspace : IDisposable
     /// <summary>Conservative owned scratch and workspace metadata bytes, excluding the shared pattern.</summary>
     public long ReservedBytes => MetadataBytes + Capacity.RequiredBytes + PairStorageBytes;
 
-    internal RegexWorkspace(RegexPattern pattern, RegexWorkspaceOptions options)
+    internal RegexWorkspace(RegexPattern pattern, RegexWorkspaceOptions options, bool interpreterOnly = false)
     {
         _pattern = pattern;
         _allowGrowth = options.AllowGrowth;
+        _interpreterOnly = interpreterOnly;
         if (!TryReserve(options.InitialCapacity, pattern.MatchLimits.MaxWorkspaceBytes, initial: true))
         {
             throw new RegexExecutionException(new(RegexExecutionFailureCode.WorkspaceLimitExceeded, 0, 0));
@@ -146,7 +150,7 @@ public sealed class RegexWorkspace : IDisposable
             }
             RegexWorkspaceCapacity required;
             try
-            { required = _pattern.Executor.GetRequiredCapacity(operation); }
+            { required = _interpreterOnly ? _pattern.InterpreterCapacity(operation) : _pattern.Executor.GetRequiredCapacity(operation); }
             catch (OverflowException)
             { return AdmissionFailure(RegexExecutionFailureCode.WorkspaceCapacityExceeded, startAt, operation, groups); }
             if (ReservedBytes > maxWorkspaceBytes)

@@ -39,10 +39,10 @@ public class CompiledFuzzTests
         return b.ToString();
     }
 
-    internal static string Alt(Random r, int depth)
+    private static string Alt(Random r, int depth)
         => r.Next(3) == 0 ? Seq(r, depth) + "|" + Seq(r, depth) : Seq(r, depth);
 
-    internal static string Subject(Random r)
+    private static string Subject(Random r)
     {
         var b = new StringBuilder();
         for (int i = 0, n = r.Next(0, 40); i < n; i++)
@@ -72,7 +72,7 @@ public class CompiledFuzzTests
             {
                 oracle = RegexPattern.Parse(pattern, new RegularCoreProfile(RegularCoreMode.Utf16CodeUnits),
                     new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Interpreted, defaultMatchLimits: limits));
-                compiled = oracle.Compile();
+                compiled = oracle.WithInterpretedKernels();
             }
             catch (Exception e) when (e is RegexParseException or NotSupportedException) { continue; }
             lowered++;

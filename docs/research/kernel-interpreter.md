@@ -1,5 +1,11 @@
 # Kernel interpreter prototype
 
+**Status: adopted.** After this prototype, GregsEx removed runtime compilation (`Compile()`, FastExpressionCompiler,
+the Auto-compilation switch and its build assets). `Auto` became the default mode, and it attaches these interpreted
+kernels wherever the planner lowers a pattern ([compilation.md](../specs/compilation.md)). The measurements below
+were taken before that change, with FEC still present. They are kept as recorded. The benchmark's engines are now
+`interpreted`, `auto` (interpreted kernels) and `source-generated`.
+
 Question: can patterns get most of the compiled-kernel speed where runtime code generation is unavailable (NativeAOT,
 trimmed applications, the netstandard2.0 asset), without GregsEx emitting IL or machine code of its own?
 
@@ -11,14 +17,14 @@ kind, capture tracking, start-unit dispatch). The plan's fused nodes (literal ru
 loops, first-unit filters at splits, search prefilters) are kept, and run through the same `SearchValues` helpers the
 compiled kernels call. It needs no dynamic code.
 
-`KernelInterpreterPatterns.TryApply` (internal) wraps a pattern through `RegexPattern.WithGeneratedKernels`, so the
-interpreter sits behind the executors that serve `Compile()` and `[GeneratedPattern]`. No public API or Auto policy
-changes: nothing selects the interpreter outside tests and benchmarks.
+During the prototype, an internal helper wrapped a pattern through `RegexPattern.WithGeneratedKernels`, so the
+interpreter sat behind the executors that served `Compile()` and `[GeneratedPattern]`, and nothing selected it outside
+tests and benchmarks. Auto now attaches it directly.
 
 ## Correctness evidence
 
-[`KernelInterpreterParityTests`](../../test/GregsEx.Tests/Execution/Compiled/KernelInterpreterParityTests.cs) uses the
-FEC kernel as the oracle at the kernel boundary. It covers every plan lowered from the RegularCore, seeded fuzz,
+`KernelInterpreterParityTests` (removed with FEC, in the commit that adopted the interpreter) used the FEC kernel as the
+oracle at the kernel boundary. It covers every plan lowered from the RegularCore, seeded fuzz,
 ECMAScript, PCRE2, XSD/XPath and Oniguruma subexpression-call suites. For every input and start offset, with and without
 capture tracking, it requires the same result code, work count and capture slots. It also checks a sample under a small
 step budget with a polling guard, and under a stack small enough to overflow, and compares the final backtrack stacks.
@@ -26,8 +32,8 @@ End-to-end checks compare interpreter-kernel patterns with the reference interpr
 for the ECMAScript and RegularCore suites.
 
 Run on 2026-12-11: 8/8 passed on the net10.0 test host (`--filter-class ...KernelInterpreterParityTests`, 10 min 21 s).
-The net8.0 and netstandard2.0 asset runs were not run. The netstandard2.0 build excludes `Execution/Compiled/**` tests, so
-the interpreter has no test on that asset yet.
+Since the adoption, the kernel differential suites compare the interpreted kernels with the Interpreted oracle on the
+net10.0, net8.0 and netstandard2.0 assets.
 
 ## Benchmark
 
@@ -108,15 +114,20 @@ BenchmarkDotNet output is kept under ignored `artifacts/bdn-kernel/`.
 - The interpreter is slower under NativeAOT than on JIT, for example 191 vs 125 µs on log-level. The Auto engines show a
   similar gap on several shapes. It is not investigated.
 
-## Not done (needed before shipping)
+## Follow-ups
 
-- Auto policy: whether Auto selects the interpreter for lowered plans when runtime compilation is not permitted,
-  and possibly as a tier before FEC compilation (construction cost is not measured). This needs a spec decision in
-  `docs/specs/acceleration.md` and `compilation.md`.
-- Backend reporting: through `WithGeneratedKernels` the pattern reports `RegexExecutionBackend.Compiled`. Under
-  `ExecutionModePolicy`'s rule (no generated code reports Interpreted), it should report Interpreted.
-- Retained-plan accounting for the decoded instructions. It currently inherits the generated-kernel 4096-byte estimate.
-- Parity on the net8.0 and netstandard2.0 assets, and an end-to-end oracle for the netstandard2.0 asset, where there is no
-  FEC to compare with.
-- Longer, contention-controlled measurements (more iterations and launches) before publishing numbers in
-  `docs/release/performance.md`.
+Done with the adoption:
+- Auto attaches interpreted kernels wherever the planner lowers a UTF-16 pattern, on every runtime, and is the default.
+- Interpreted kernels report the Interpreted backend; only generated kernels report Compiled.
+- Kernel bytes are charged to `RetainedBytes` within the plan limits.
+- Patterns whose own workspace limit cannot hold the kernel stack keep the interpreter alone.
+- One-shot conveniences use an interpreter-only workspace.
+- The differential suites force the kernel tier against the Interpreted oracle for every flavor, now also on the
+  netstandard2.0 asset.
+
+Still open:
+- Kernel construction cost per pattern is not measured. It matters most for hosts that parse many patterns, such as
+  TextMate grammars.
+- Re-measure the README tiers (`ReadmeBenchmarks`) and the release manifest with the kernel tier, using longer,
+  contention-controlled runs, before publishing numbers in `docs/release/performance.md`.
+- Investigate why the interpreter is slower under NativeAOT than on JIT.

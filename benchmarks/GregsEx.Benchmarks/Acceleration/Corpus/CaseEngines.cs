@@ -35,13 +35,13 @@ public static class CaseEngines
 
     public static readonly string[] InProcess =
     [
-        "gregsex-core", "gregsex-core-auto", "gregsex-core-compiled", "gregsex-ecma", "gregsex-pcre2", "gregsex-posix",
+        "gregsex-core", "gregsex-core-auto", "gregsex-core-kernels", "gregsex-ecma", "gregsex-pcre2", "gregsex-posix",
         "bcl-interpreted", "bcl-compiled", "bcl-sourcegen", "bcl-ecma-interpreted", "bcl-ecma-compiled",
     ];
 
     public static string ManifestProfile(string engine) => engine switch
     {
-        "gregsex-core" or "gregsex-core-auto" or "gregsex-core-compiled" => "RegularCore",
+        "gregsex-core" or "gregsex-core-auto" or "gregsex-core-kernels" => "RegularCore",
         "gregsex-ecma" or "bcl-ecma-interpreted" or "bcl-ecma-compiled" => "ECMAScript",
         "gregsex-pcre2" => "PCRE2",
         "gregsex-posix" => "POSIX",
@@ -55,8 +55,8 @@ public static class CaseEngines
         {
             return false;
         }
-        // Compile() declines patterns an accelerated path already serves; those cases have no compiled row.
-        if (engine == "gregsex-core-compiled")
+        // The kernel planner declines patterns an accelerated path already serves; those cases have no kernel row.
+        if (engine == "gregsex-core-kernels")
         {
             return CoreEngine.TryCompile(c.Pattern, out _);
         }
@@ -78,7 +78,7 @@ public static class CaseEngines
     {
         "gregsex-core" => new CoreEngine(c, text),
         "gregsex-core-auto" => new CoreEngine(c, text, RegexExecutionMode.Auto),
-        "gregsex-core-compiled" => new CoreEngine(c, text, RegexExecutionMode.Auto, compile: true),
+        "gregsex-core-kernels" => new CoreEngine(c, text, RegexExecutionMode.Auto, compile: true),
         "gregsex-ecma" => new EcmaEngine(c, text),
         "gregsex-pcre2" => new Pcre2Engine(c, text),
         "gregsex-posix" => new PosixEngine(c, text),
@@ -148,7 +148,7 @@ internal sealed class CoreEngine : CaseEngine
     {
         try
         {
-            compiled = Parse(pattern, RegexExecutionMode.Auto).Compile();
+            compiled = Parse(pattern, RegexExecutionMode.Auto).WithInterpretedKernels();
             return true;
         }
         catch (Exception e) when (e is RegexParseException or NotSupportedException)
@@ -167,7 +167,7 @@ internal sealed class CoreEngine : CaseEngine
             var pattern = Parse(c.Pattern, mode);
             if (compile)
             {
-                pattern = pattern.Compile();
+                pattern = pattern.WithInterpretedKernels();
             }
 
             _workspace = pattern.CreateWorkspace(new(pattern.CaptureCapacity, allowGrowth: true));

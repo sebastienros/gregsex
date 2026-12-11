@@ -39,15 +39,9 @@ cli.SetAction(result =>
 });
 return cli.Parse(args).Invoke();
 
-static bool IsAutoCompilationExpected() =>
-    RuntimeFeature.IsDynamicCodeSupported &&
-    RuntimeFeature.IsDynamicCodeCompiled &&
-    AppContext.TryGetSwitch("GregsEx.RuntimeCompilation.Auto", out var enabled) &&
-    enabled;
-
 static void RunCore(bool allocation)
 {
-    Console.WriteLine($"Core smoke: RID={RuntimeInformation.RuntimeIdentifier}; runtime={RuntimeInformation.FrameworkDescription}; dynamic={RuntimeFeature.IsDynamicCodeSupported}; compiled={RuntimeFeature.IsDynamicCodeCompiled}; autoSwitch={IsAutoCompilationExpected()}");
+    Console.WriteLine($"Core smoke: RID={RuntimeInformation.RuntimeIdentifier}; runtime={RuntimeInformation.FrameworkDescription}; dynamic={RuntimeFeature.IsDynamicCodeSupported}; compiled={RuntimeFeature.IsDynamicCodeCompiled}");
     long totalChecksum = 0;
     var probes = 0;
     foreach (var (mode, kind) in new (RegularCoreMode, RegexInputKind)[]
@@ -63,10 +57,8 @@ static void RunCore(bool allocation)
             {
                 var source = scenario == "empty" ? "()" : scenario == "native-width" ? "(.)" : "(a+)(b)?";
                 var p = RegexPattern.Parse(source, profile, new(kind, policy));
-                if (policy == RegexExecutionMode.Interpreted || kind != RegexInputKind.Utf16 || !IsAutoCompilationExpected())
-                {
-                    Check(p.ExecutionBackend == RegexExecutionBackend.Interpreted, "Interpreted/non-UTF16/AOT selects interpreter");
-                }
+                // No code is generated at run time: Interpreted and Auto (interpreted kernels included) report the interpreter.
+                Check(p.ExecutionBackend == RegexExecutionBackend.Interpreted, "Interpreted and Auto report the interpreter");
                 using var w = p.CreateWorkspace();
                 var chars = (scenario switch { "positive" => "xaaab", "miss" => "zzz", "empty" => "x😀", _ => "x😀" }).ToCharArray();
                 byte[] bytes = scenario switch { "positive" => [120, 97, 97, 97, 98], "miss" => [122, 122, 122], _ => [120, 240, 159, 152, 128] };
@@ -268,8 +260,6 @@ static void RunPcre2()
 static void RunAutoAndGenerated()
 {
     const string General = "((a)|b)+c";
-    var expectAutoCompiled = IsAutoCompilationExpected();
-    var expectedAutoBackend = expectAutoCompiled ? RegexExecutionBackend.Compiled : RegexExecutionBackend.Interpreted;
 
     RegexProfile[] profiles =
     [
@@ -285,9 +275,20 @@ static void RunAutoAndGenerated()
         var interp = RegexPattern.Parse(General, profile, new(RegexInputKind.Utf16, RegexExecutionMode.Interpreted));
         var auto = RegexPattern.Parse(General, profile, new(RegexInputKind.Utf16, RegexExecutionMode.Auto));
         Check(interp.ExecutionBackend == RegexExecutionBackend.Interpreted, $"Interpreted backend for {profile.GetType().Name}");
-        Check(auto.ExecutionBackend == expectedAutoBackend, $"Auto backend for {profile.GetType().Name}: expected {expectedAutoBackend}, got {auto.ExecutionBackend}");
+        // Auto runs interpreted kernels under NativeAOT too: no code generation, still the Interpreted backend.
+        Check(auto.HasKernels && !interp.HasKernels, $"Auto kernels for {profile.GetType().Name}");
+        Check(auto.ExecutionBackend == RegexExecutionBackend.Interpreted, $"Auto backend for {profile.GetType().Name}: got {auto.ExecutionBackend}");
         Check(interp.IsMatch("ababc") && auto.IsMatch("ababc"), $"Match parity for {profile.GetType().Name}");
         Check(!interp.IsMatch("ababd") && !auto.IsMatch("ababd"), $"Miss parity for {profile.GetType().Name}");
+        // A reusable workspace holds the kernels' stack, so these searches run the kernels.
+        var subject = profile is XsdProfile ? "ababc" : "xx ababc yy";
+        using var interpSpace = interp.CreateWorkspace();
+        using var autoSpace = auto.CreateWorkspace();
+        var interpGroups = new RegexCapture[interp.GroupCount];
+        var autoGroups = new RegexCapture[auto.GroupCount];
+        Check(interpSpace.FindCaptures(subject, 0, interpGroups, out var interpRange) == RegexSearchStatus.Match
+            && autoSpace.FindCaptures(subject, 0, autoGroups, out var autoRange) == RegexSearchStatus.Match
+            && interpRange == autoRange && interpGroups.AsSpan().SequenceEqual(autoGroups), $"Auto kernel captures for {profile.GetType().Name}");
     }
 
     (string Name, RegexPattern Pattern, string Input, RegexMatchRange Expected)[] generated =
@@ -307,7 +308,7 @@ static void RunAutoAndGenerated()
         Check(ws.FindCaptures(input, 0, caps, out var range) == RegexSearchStatus.Match, $"Generated {name} match");
         Check(range == expected, $"Generated {name} range");
     }
-    Console.WriteLine($"Auto + GeneratedPattern smoke PASS (autoCompiled={expectAutoCompiled})");
+    Console.WriteLine("Auto (interpreted kernels) + GeneratedPattern smoke PASS");
 }
 
 internal static partial class AotGeneratedPatterns

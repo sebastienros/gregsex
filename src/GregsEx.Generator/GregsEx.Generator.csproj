@@ -43,7 +43,7 @@
     <Compile Remove="$(Engine)Public\Pcre2\Pcre2Pattern.cs;$(Engine)Public\Pcre2\Pcre2Workspace.cs;$(Engine)Public\Pcre2\Pcre2Functions.cs;$(Engine)Public\Pcre2\Pcre2Iteration.cs" />
     <Compile Remove="$(Engine)Public\EcmaScript\EcmaScriptFactory.cs;$(Engine)Public\EcmaScript\EcmaScriptMatcher.cs" />
     <Compile Remove="$(Engine)Public\Posix\PosixFunctions.cs;$(Engine)Public\Xml\XmlFunctions.cs" />
-    <Compile Remove="$(Engine)Public\RegexPattern.cs;$(Engine)Public\Compilation\RegexPattern.Compile.cs;$(Engine)Public\ExecutionModes\ExecutionModePolicy.cs" />
+    <Compile Remove="$(Engine)Public\RegexPattern.cs;$(Engine)Public\Kernels\RegexPattern.Kernels.cs;$(Engine)Public\ExecutionModes\ExecutionModePolicy.cs" />
     <Compile Remove="$(Engine)Execution\**;$(Engine)Runtime\**;$(Engine)Flavors\*\Runtime\**;$(Engine)Flavors\*\Integration\**" />
     <Compile Remove="$(Engine)Flavors\XmlIntegration\**;$(Engine)Flavors\XPath\Execution\**;$(Engine)Flavors\XPath\Host\**" />
     <!-- The Oniguruma parser, compiler analyses and tables plan generated patterns; its matcher and public executors stay out. -->

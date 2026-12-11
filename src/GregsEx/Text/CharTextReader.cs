@@ -30,7 +30,7 @@ internal readonly struct CharTextReader : ITextReader<char>
         for (var offset = 0; offset < input.Length; offset++)
         {
             // Surrogate-free spans are charged as one run: the per-unit work total is unchanged.
-            var clean = scalar ? input.Slice(offset).IndexOfAnyInRange('\uD800', '\uDFFF') : -1;
+            var clean = scalar ? SurrogateSearch.IndexOfAny(input.Slice(offset)) : -1;
             if (clean < 0)
             {
                 clean = input.Length - offset;

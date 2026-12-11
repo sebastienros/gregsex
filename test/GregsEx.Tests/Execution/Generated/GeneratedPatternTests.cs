@@ -72,10 +72,10 @@ public class GeneratedPatternTests
     {
         var (create, pattern) = GetOnigurumaCase(name);
         var generated = create();
-        var oracle = OnigurumaPattern.Parse(pattern, RegexProfiles.OnigurumaTextMate);
+        var oracle = OnigurumaPattern.Parse(pattern, RegexProfiles.OnigurumaTextMate, new OnigurumaCompileOptions(executionMode: RegexExecutionMode.Interpreted));
         Assert.Equal(RegexExecutionBackend.Compiled, generated.ExecutionBackend);
         Assert.Same(generated, create());
-        Assert.Same(generated, generated.Compile());
+        Assert.Same(generated, generated.WithInterpretedKernels());
         Assert.Equal(oracle.GroupCount, generated.GroupCount);
         var expectedSpace = oracle.CreateWorkspace();
         var actualSpace = generated.CreateWorkspace();
@@ -117,7 +117,7 @@ public class GeneratedPatternTests
         var oracle = Oracle(pattern, profile);
         Assert.Equal(RegexExecutionBackend.Compiled, generated.ExecutionBackend);
         Assert.Same(generated, create());
-        Assert.Same(generated, generated.Compile());
+        Assert.Same(generated, generated.WithInterpretedKernels());
         Assert.Equal(oracle.GroupCount, generated.GroupCount);
 
         var expectedSpace = oracle.CreateWorkspace();

@@ -26,7 +26,6 @@
     <WarningsAsErrors>$(WarningsAsErrors);CS1591</WarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="FastExpressionCompiler.Internal.src" PrivateAssets="all" Condition="'$(TargetFramework)' != 'netstandard2.0'" />
     <PackageReference Include="Meziantou.Polyfill" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.0'">
@@ -43,8 +42,6 @@
   <ItemGroup>
     <None Include="../../README.md" Pack="true" PackagePath="/" />
     <None Include="../../assets/icon.png" Pack="true" PackagePath="/" />
-    <None Include="buildTransitive/GregsEx.targets" Pack="true" PackagePath="build/GregsEx.targets" />
-    <None Include="buildTransitive/GregsEx.targets" Pack="true" PackagePath="buildTransitive/GregsEx.targets" />
     <None Include="../GregsEx.Generator/bin/$(Configuration)/netstandard2.0/GregsEx.Generator.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
     <None Update="Flavors/EcmaScript/Unicode/Unicode-LICENSE.txt" Pack="true" PackagePath="licenses/Unicode-LICENSE.txt" />
     <None Update="Flavors/EcmaScript/Integration/Unicode-NOTICE.txt" Pack="true" PackagePath="licenses/Unicode-NOTICE.txt" />

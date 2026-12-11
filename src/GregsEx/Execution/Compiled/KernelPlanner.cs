@@ -8,8 +8,8 @@ using GregsEx.Flavors.XmlIntegration;
 
 namespace GregsEx.Execution.Compiled;
 
-// One analysis entry point for every flavor. It applies the same eligibility and benefit rules as Compile() but allocates
-// no kernel memory and emits no code, so it is the shared front end of the build-time source generator.
+// One analysis entry point for every flavor. It applies the same eligibility and benefit rules as Auto's kernel tier but
+// builds no kernels, so it is the shared front end of the build-time source generator and of WithGeneratedKernels.
 internal static class KernelPlanner
 {
     internal static bool TryPlan(RegexPattern pattern, out CoreKernelPlan? plan, out string reason)

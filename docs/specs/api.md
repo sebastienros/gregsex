@@ -21,11 +21,8 @@ public sealed class RegexPattern
     public RegexInputKind InputKind { get; }
     public RegexExecutionBackend ExecutionBackend { get; }
     public int GroupCount { get; } // includes group zero
-    [RequiresDynamicCode(
-        "Regex compilation requires dynamic code. Use the parsed pattern directly under NativeAOT.")]
-    [RequiresUnreferencedCode(
-        "FastExpressionCompiler is not supported in trimming scenarios. Use the parsed pattern directly in trimmed applications.")]
-    public RegexPattern Compile();
+    [EditorBrowsable(EditorBrowsableState.Never)] // the source generator's binding
+    public RegexPattern WithGeneratedKernels(ulong fingerprint, CoreKernel plain, CoreKernel capture);
     public RegexWorkspace CreateWorkspace(RegexWorkspaceOptions? options = null);
     public bool IsMatch(ReadOnlySpan<char> input);
     public bool IsMatch(ReadOnlySpan<byte> input);
@@ -52,8 +49,8 @@ The selected version determines `DataId`: ECMAScript uses
 `Unicode-16.0.0+Emoji-16.0` or `Unicode-17.0.0+Emoji-17.0`; XSD/XPath use
 `Unicode-16.0.0+XML-1.0-5e` or `Unicode-17.0.0+XML-1.0-5e`.
 Programs retain the immutable profile and bind that version's data at
-compilation boundaries; warmed matching uses the bound tables. Runtime
-compilation and `[GeneratedPattern(..., UnicodeVersion = ...)]` preserve the
+compilation boundaries; warmed matching uses the bound tables. Auto's kernels
+and `[GeneratedPattern(..., UnicodeVersion = ...)]` preserve the
 same selection, including interpreted generated-pattern fallback. Generated
 patterns diagnose unsupported versions/flavor combinations as `GREGEX005`.
 PCRE2 10.46, Oniguruma 6.9.10, POSIX and RegularCore do not acquire an arbitrary Unicode override.
@@ -89,7 +86,7 @@ session or mutable workspace; those remain independently owned.
 public sealed record RegexCompileOptions
 {
     public RegexCompileOptions(RegexInputKind inputKind = RegexInputKind.Utf16,
-        RegexExecutionMode executionMode = RegexExecutionMode.Interpreted,
+        RegexExecutionMode executionMode = RegexExecutionMode.Auto,
         RegexCompileLimits? limits = null, RegexMatchLimits? defaultMatchLimits = null);
     public RegexInputKind InputKind { get; }
     public RegexExecutionMode ExecutionMode { get; }
@@ -111,13 +108,9 @@ public readonly record struct RegexExecutionFailure(
 
 These supporting types use validated immutable constructors and finite defaults frozen in RegularCore contract. RegexWorkspaceCapacity has StateSlots/CaptureSlots/ScratchSlots; RegexWorkspaceOptions has InitialCapacity and AllowGrowth, with no-growth as default. Reserved executor partitions use checked byte accounting. RegexCompileLimits separately bounds peak compilation memory and retained plans. RegexMatchOptions remains an init-only operation value validated at invocation. A default `RegexMatchOptions` inherits the pattern's bounded limits. Per-operation timeout/cancellation are checked throughout nested assertions, capture recovery and fallback; retries do not reset them. A single search (the ECMAScript matcher's `Exec`, `Test` and `ExecNext`, and a workspace's match operations) reads no clock until it has consumed one clock stride (16,384 work units): its timeout is measured from that first read, so a search that finishes sooner never reads the clock, and a deadline can be late by the time one stride of work takes plus one bulk charge (the read comes on the first charge after the stride, so a run of the subject charged at once delays it by that run), which is linear in the subject and the order of the overshoot a stride already allows. A timeout of one millisecond or less, and an iteration or host operation that outlives its first step, are measured from where they begin. Cancellation and the work limit are checked on every charge either way. `RegexMatchLimits` overrides cannot silently exceed the workspace/pattern safety ceiling. Cancellation and deadline expiration have their own statuses and failure codes.
 
-`RegexCompileOptions` includes input kind, mode, compile limits and default match limits. `RegexWorkspaceOptions` includes initial reservation and whether growth is permitted. Both execution backends ship in GregsEx.dll. `Interpreted` is the default; `Parse`, `TryParse`, workspace creation and ordinary matching do not carry `RequiresDynamicCode`. Their default paths never invoke runtime emission.
+`RegexCompileOptions` includes input kind, mode, compile limits and default match limits. `RegexWorkspaceOptions` includes initial reservation and whether growth is permitted. `Auto` is the default; no mode generates code at run time, and no public member carries `RequiresDynamicCode` or `RequiresUnreferencedCode`. There is no `Compile()`.
 
-`Compile()` is the explicit strict opt-in and carries `System.Diagnostics.CodeAnalysis.RequiresDynamicCode`. Under AOT analysis a call produces IL3050 at build/publish time; the attribute is not a runtime warning or a mechanism that makes generated code work under NativeAOT. The method checks `RuntimeFeature.IsDynamicCodeSupported` and `RuntimeFeature.IsDynamicCodeCompiled`, throwing `PlatformNotSupportedException` when either requirement is unavailable. A backend-ineligible plan reports `NotSupportedException`; explicit Compile never silently returns an interpreted plan. It uses the retained compilation limits and returns a new immutable pattern sharing safe immutable data, leaving the original pattern and its workspaces unchanged. An already compiled pattern may return itself. Matching the returned object needs no dynamic-code annotation because generation is complete.
-
-`ExecutionMode.Auto` remains an explicit, AOT-safe preference. It uses direct runtime feature guards and measured eligibility/cost rules, selects interpretation when dynamic compilation is unavailable or ineligible, and records the actual backend in `ExecutionBackend`. It must not catch arbitrary compiler defects or resource-limit failures and disguise them as successful fallback. Annotation analysis is validated on the actual SDK; any needed internal suppression is narrowly scoped to a proven unreachable AOT call and documented. There is no `ExecutionMode.Compiled` value: a method-level attribute cannot issue a diagnostic selectively for one argument value without affecting ordinary callers.
-
-The internal FastExpressionCompiler source package implements optional compilation. Expression-tree and FEC types remain implementation details; callers still provide patterns and spans. Disable FEC's Expression.Compile fallback. An unsupported tree is backend ineligibility under the above strict/Auto rules. FEC 5.4.1 declares trimming restrictions, so Compile also carries RequiresUnreferencedCode and Auto compilation is switch-gated off in trimmed applications; runtime dynamic-code guards alone do not settle trim safety. The required ordinary interpreted/Auto NativeAOT surface remains unannotated and safe.
+`ExecutionMode.Auto` selects eligible semantic accelerators and, where the kernel planner lowers a UTF-16 pattern, interpreted kernels over the lowered plan ([compilation.md](compilation.md)). Kernel retained bytes are charged to `RetainedBytes` within the plan limits, and the kernel stack is part of the required workspace capacity; Auto attaches no kernels it could not run under the pattern's own limits. It must not catch arbitrary defects or resource-limit failures and disguise them as successful fallback. `ExecutionMode.Interpreted` runs the reference executors alone and is the differential oracle. `ExecutionBackend` reports Compiled only for source-generated kernels; every other tier, interpreted kernels included, reports Interpreted.
 
 Parse copies only the data required for persistence; no borrowed pattern span is retained. Diagnostics carry a structured code, pattern offset/length, explicit location unit and optional owned message. Character-pattern locations use UTF-16 units; byte-pattern locations use bytes. A successful `TryParse` does not format a message. `TryParse` reports expected syntax/admission/resource failures, not programmer argument errors or arbitrary system failures. A default diagnostic is an explicit no-error value. `Parse` converts a failed diagnostic to `RegexParseException` carrying the same fields.
 
@@ -186,4 +179,4 @@ No async, Stream, ReadOnlySequence or multi-pattern database API is required ini
 - **API-03**: ASCII, supplementary Unicode, lone surrogates, invalid UTF-8 and raw-byte fixtures assert native offset units and profile-specific legal input.
 - **API-04**: Iteration terminates and advances correctly for empty matches, end-of-input, sticky/global searches and original-input lookbehind/anchors.
 - **API-05**: Convenience and workspace operations agree on matches; every invalid-input, capacity and limit status maps to a distinct documented outcome. Successful warm no-growth operations meet the performance requirements.
-- **API-06**: The single assembly supports warning-free interpreted and Auto calls under NativeAOT; an explicit Compile() call yields IL3050 in a dedicated diagnostic fixture and throws PlatformNotSupportedException on unsupported runtimes. JIT compilation returns the same semantic results without mutating the original pattern, and ExecutionBackend reports the actual backend. Default use does not initialize or retain unreachable emitter machinery.
+- **API-06**: The single assembly supports warning-free Interpreted and Auto calls under NativeAOT and trimming, with Auto's interpreted kernels active; no public member requires dynamic or unreferenced code. Kernel-backed and interpreted patterns return the same semantic results, the kernel tier never mutates the source pattern, and ExecutionBackend reports Compiled only for generated kernels.
