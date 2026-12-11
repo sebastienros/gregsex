@@ -200,7 +200,8 @@ public class CoreLifetimeTests
         var p = new RegexPattern(program!, profile, options, fake);
         using var w = p.CreateWorkspace();
         fake.Reentrant = () => Assert.Throws<InvalidOperationException>(() => w.IsMatch("a"));
-        var running = Task.Run(() => w.IsMatch("a"));
+        // A dedicated thread: under parallel test load a thread-pool item can wait longer than the timeout below to start.
+        var running = Task.Factory.StartNew(() => w.IsMatch("a"), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         try
         {
             Assert.True(fake.Entered.Wait(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
