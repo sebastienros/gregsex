@@ -16,32 +16,51 @@ public sealed partial class RegexPattern
     // Generated kernels are static code; the wrapper and its references are charged as a fixed amount.
     private const long GeneratedKernelBytes = 4096;
 
-    private RegexPattern(RegexPattern source, IRegularExecutor executor, long retainedBytes)
+    // A pattern whose kernels are already chosen: interpreted ones forced by WithInterpretedKernels, or generated ones.
+    private RegexPattern(RegexPattern source, IRegularExecutor executor, long kernelBytes)
     {
-        Executor = executor;
+        _interpreter = source._interpreter;
+        _baseRetained = source._baseRetained;
+        _resolution = new(executor, kernelBytes);
         Profile = source.Profile;
         InputKind = source.InputKind;
         MatchLimits = source.MatchLimits;
         GroupCount = source.GroupCount;
-        RetainedBytes = retainedBytes;
     }
 
-    // Whether kernels (interpreted or generated) run this pattern's searches in front of the flavor interpreter.
+    // Whether kernels (interpreted or generated) run this pattern's searches in front of the flavor interpreter. Plans
+    // Auto's kernels if they are still to be planned.
     internal bool HasKernels => Executor is IKernelExecutor;
 
-    // Auto's kernel tier: interpreted kernels for a UTF-16 plan the kernel planner lowers, within the plan-memory limit.
-    // Ineligibility is not an error: the flavor executor (with its semantic accelerators) then serves every search.
-    private static IRegularExecutor TryAttachKernels(IRegularExecutor executor, RegexCompileOptions options, ref long retainedBytes)
-    {
-        if (options.InputKind != RegexInputKind.Utf16)
-        {
-            return executor;
-        }
+    // Whether the executor is settled: false only while Auto's kernels are still to be planned. For tests.
+    internal bool KernelsPlanned => Volatile.Read(ref _resolution) is not null;
 
-        var maxAdditionalBytes = Math.Min(options.Limits.MaxPlanBytes, options.Limits.MaxCompileMemoryBytes) - retainedBytes;
-        if (maxAdditionalBytes <= 0 || !TryCreateKernels(executor, maxAdditionalBytes, out var kernels, out _))
+    // The bytes the plan limits leave for Auto's kernels: none outside Auto, for non-UTF-16 input, or when the plan
+    // already uses the limit up.
+    private static long KernelRoom(RegexCompileOptions options, long retainedBytes)
+        => options.ExecutionMode != RegexExecutionMode.Auto || options.InputKind != RegexInputKind.Utf16
+            ? 0
+            : Math.Max(0, Math.Min(options.Limits.MaxPlanBytes, options.Limits.MaxCompileMemoryBytes) - retainedBytes);
+
+    // Auto's kernel tier, planned once on first need: interpreted kernels for a plan the kernel planner lowers, within the
+    // plan-memory limit. Ineligibility is not an error: the flavor executor (with its semantic accelerators) then serves
+    // every search. Planning is deterministic, so concurrent first uses agree; the first to publish wins.
+    private Resolution Resolve()
+    {
+        var resolution = TryAttachKernels(_interpreter, _kernelRoom, MatchLimits.MaxWorkspaceBytes, out var kernels, out var bytes)
+            ? new Resolution(kernels!, bytes)
+            : new Resolution(_interpreter, 0);
+        return Interlocked.CompareExchange(ref _resolution, resolution, null) ?? resolution;
+    }
+
+    private static bool TryAttachKernels(IRegularExecutor interpreter, long maxAdditionalBytes, long maxWorkspaceBytes,
+        out IRegularExecutor? kernels, out long kernelBytes)
+    {
+        kernelBytes = 0;
+        if (maxAdditionalBytes <= 0 || !TryCreateKernels(interpreter, maxAdditionalBytes, out kernels, out _))
         {
-            return executor;
+            kernels = null;
+            return false;
         }
 
         // The kernels' backtrack stack lives in the workspace: when the pattern's own workspace limit cannot hold even a
@@ -49,28 +68,28 @@ public sealed partial class RegexPattern
         // that the interpreter fits in fail. The pattern then keeps its interpreter.
         try
         {
-            if (RegexWorkspace.MetadataBytes + kernels!.GetRequiredCapacity(SearchOperation.Boolean).RequiredBytes
-                > options.DefaultMatchLimits.MaxWorkspaceBytes)
+            if (RegexWorkspace.MetadataBytes + kernels!.GetRequiredCapacity(SearchOperation.Boolean).RequiredBytes > maxWorkspaceBytes)
             {
-                return executor;
+                kernels = null;
+                return false;
             }
         }
         catch (OverflowException)
         {
-            return executor;
+            kernels = null;
+            return false;
         }
 
-        retainedBytes += ((IKernelExecutor)kernels).KernelBytes;
-        return kernels;
+        kernelBytes = ((IKernelExecutor)kernels).KernelBytes;
+        return true;
     }
 
     // The flavor interpreter's own reservation, without the kernels' backtrack stack. May throw OverflowException.
-    internal RegexWorkspaceCapacity InterpreterCapacity(SearchOperation operation)
-        => ((Executor as IKernelExecutor)?.Fallback ?? Executor).GetRequiredCapacity(operation);
+    internal RegexWorkspaceCapacity InterpreterCapacity(SearchOperation operation) => _interpreter.GetRequiredCapacity(operation);
 
-    // A workspace for one search (the allocating conveniences): the interpreter's reservation alone. A kernel stack
-    // allocated for a single search costs more than the kernels save on it, so such searches run the interpreter (with
-    // its accelerators); the kernel executors hand any search whose workspace lacks the stack to it.
+    // A workspace for one search (the allocating conveniences): the interpreter's reservation alone, and searches that
+    // go straight to it. A kernel stack allocated for a single search costs more than the kernels save on it, and such
+    // a search never plans Auto's kernels.
     internal RegexWorkspace CreateOneShotWorkspace(SearchOperation operation)
     {
         RegexWorkspaceCapacity capacity;
@@ -142,12 +161,12 @@ public sealed partial class RegexPattern
             return this;
         }
 
-        if (!TryCreateKernels(Executor, long.MaxValue, out var kernels, out var reason))
+        if (!TryCreateKernels(_interpreter, long.MaxValue, out var kernels, out var reason))
         {
             throw new NotSupportedException(reason);
         }
 
-        return new(this, kernels!, RetainedBytes + ((IKernelExecutor)kernels!).KernelBytes);
+        return new(this, kernels!, ((IKernelExecutor)kernels!).KernelBytes);
     }
 
     /// <summary>
@@ -167,31 +186,28 @@ public sealed partial class RegexPattern
     {
         ArgumentNullException.ThrowIfNull(plain);
         ArgumentNullException.ThrowIfNull(capture);
-        if (Executor is PosixWorkspaceExecutor)
+        if (_interpreter is PosixWorkspaceExecutor)
         {
             throw new NotSupportedException("POSIX patterns have no kernels.");
         }
 
-        if (Executor is IKernelExecutor { Generated: true })
+        if (Volatile.Read(ref _resolution)?.Executor is IKernelExecutor { Generated: true })
         {
             throw new NotSupportedException("This pattern already has generated kernels.");
         }
 
-        if (!KernelPlanner.TryPlan(this, out var plan, out _) || plan!.Fingerprint() != fingerprint)
+        // Planned from the flavor executor: binding generated kernels never plans Auto's interpreted ones.
+        if (!KernelPlanner.TryPlan(_interpreter, out var plan, out _) || plan!.Fingerprint() != fingerprint)
         {
             return this;
         }
 
-        // Interpreted kernels Auto attached are replaced: their bytes leave the pattern's retained total.
-        var interpreted = Executor as IKernelExecutor;
-        var unwrapped = interpreted?.Fallback ?? Executor;
-        var retained = RetainedBytes - (interpreted?.KernelBytes ?? 0) + GeneratedKernelBytes;
-        return unwrapped switch
+        return _interpreter switch
         {
-            ThompsonExecutor interpreter => new(this, new CompiledRegularExecutor(new ThompsonExecutor(interpreter.Program, AcceleratorSwitches.Semantic), plain, capture) { Generated = true }, retained),
-            EcmaWorkspaceExecutor ecma => new(this, new EcmaCompiledExecutor(ecma, plain, capture) { Generated = true }, retained),
-            XmlWorkspaceExecutor xml => new(this, new XmlCompiledExecutor(xml, plain, capture) { Generated = true }, retained),
-            Pcre2WorkspaceExecutor pcre2 => new(this, new Pcre2CompiledExecutor(pcre2, plain, capture) { Generated = true }, retained),
+            ThompsonExecutor interpreter => new(this, new CompiledRegularExecutor(new ThompsonExecutor(interpreter.Program, AcceleratorSwitches.Semantic), plain, capture) { Generated = true }, GeneratedKernelBytes),
+            EcmaWorkspaceExecutor ecma => new(this, new EcmaCompiledExecutor(ecma, plain, capture) { Generated = true }, GeneratedKernelBytes),
+            XmlWorkspaceExecutor xml => new(this, new XmlCompiledExecutor(xml, plain, capture) { Generated = true }, GeneratedKernelBytes),
+            Pcre2WorkspaceExecutor pcre2 => new(this, new Pcre2CompiledExecutor(pcre2, plain, capture) { Generated = true }, GeneratedKernelBytes),
             _ => throw new NotSupportedException("This pattern's flavor has no kernels.")
         };
     }

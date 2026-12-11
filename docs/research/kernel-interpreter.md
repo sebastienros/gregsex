@@ -125,9 +125,26 @@ Done with the adoption:
 - The differential suites force the kernel tier against the Interpreted oracle for every flavor, now also on the
   netstandard2.0 asset.
 
+Since then:
+- Kernels are planned lazily, on a pattern's first need, so an Auto parse costs what an Interpreted parse does.
+- The PCRE2 plan builder resolves classes from ranges instead of evaluating every BMP code unit. Its first use went
+  from about 2.2 ms to about 0.18 ms per pattern on the measurements below.
+
+Measured with a console loop (net10.0 JIT, same host as above, informational), parsing 9–14 sample patterns per flavor.
+"First use" is parse, then a reusable workspace, then one search:
+
+| Flavor | Interpreted: parse | Auto: parse | Interpreted: first use | Auto: first use |
+| --- | ---: | ---: | ---: | ---: |
+| RegularCore | ~2.4 µs | ~2.5 µs | ~4.8 µs | ~11.7 µs |
+| ECMAScript | ~4 µs | ~4–5 µs | ~58–65 µs | ~100–104 µs |
+| PCRE2 | ~96–109 µs | ~96–106 µs | ~190–280 µs | ~175–195 µs |
+
+Before lazy planning, Auto parses cost about 5.7 µs (RegularCore), 30 µs (ECMAScript) and 1.8 ms (PCRE2), and the PCRE2
+first use about 2.2 ms. The remaining first-use gap is ECMAScript planning (about 40 µs) and the kernel stack the
+workspace reserves (about 48 KB).
+
 Still open:
-- Kernel construction cost per pattern is not measured. It matters most for hosts that parse many patterns, such as
-  TextMate grammars.
 - Re-measure the README tiers (`ReadmeBenchmarks`) and the release manifest with the kernel tier, using longer,
   contention-controlled runs, before publishing numbers in `docs/release/performance.md`.
 - Investigate why the interpreter is slower under NativeAOT than on JIT.
+- ECMAScript planning cost (about 40 µs per pattern at first use).

@@ -14,11 +14,16 @@ namespace GregsEx.Execution.Compiled;
 // length as the interpreter does). Everything else (non-atomic or variable-length assertions, backreferences, subroutines,
 // conditionals, verbs, callouts, \K, \C, \R, graphemes, script runs) stays on the interpreter, which also remains the owner
 // of resource-limit diagnostics.
-// Atoms are resolved here, once, into exact BMP membership tables by evaluating the interpreter's own character predicates
-// for every code unit, so case folding, UCP properties and character tables cannot drift from the interpreter.
+// Atoms are resolved here, once, into exact BMP membership ranges from the interpreter's own character predicates, so case
+// folding, UCP properties and character tables cannot drift from the interpreter. The predicates are evaluated only where
+// membership can differ from a range bound: the 256 code units the character tables cover, the code points with case
+// partners, and (once per process, cached) every BMP code point of a Unicode property or of the UCP word set; classes
+// combine those ranges with set algebra. The reference path evaluates every code unit instead and must give the same plan.
 internal static class Pcre2KernelPlan
 {
-    internal static bool TryCreate(Pcre2Program program, in LoweringLimits limits, out CoreKernelPlan? plan, out string reason)
+    // referenceClasses: evaluate every BMP code unit per class (the predicate-by-predicate reference), for parity tests.
+    internal static bool TryCreate(Pcre2Program program, in LoweringLimits limits, out CoreKernelPlan? plan, out string reason,
+        bool referenceClasses = false)
     {
         plan = null;
         if (!IsEligible(program, out reason))
@@ -26,7 +31,7 @@ internal static class Pcre2KernelPlan
             return false;
         }
 
-        var builder = new Builder(program, limits);
+        var builder = new Builder(program, limits, referenceClasses);
         // The program's profile also carries the anchoring PCRE2 infers for patterns that begin with ^, which is invisible
         // from an explicit PCRE2_ANCHORED. Both agree with an unanchored kernel only when every path starts with ^.
         if ((program.Profile.Flags & Pcre2CompileFlags.Anchored) != 0 && !builder.StartsAnchored(program.Root))
@@ -73,12 +78,14 @@ internal static class Pcre2KernelPlan
         private readonly List<KernelNode> _nodes = [];
         private readonly Dictionary<(int, Pcre2CompileFlags, Pcre2ExtraFlags, int), CharacterClass> _sets = [];
         private readonly ProfileDescriptor _descriptor;
+        private readonly bool _referenceClasses;
         private string? _failure;
         private bool _loopAtom;
 
-        internal Builder(Pcre2Program program, in LoweringLimits limits)
+        internal Builder(Pcre2Program program, in LoweringLimits limits, bool referenceClasses)
         {
             _program = program;
+            _referenceClasses = referenceClasses;
             _tree = program.Nodes.ToArray();
             _children = program.Children.ToArray();
             _maxNodes = limits.MaxNodes / 16;
@@ -351,22 +358,13 @@ internal static class Pcre2KernelPlan
             }
 
             var data = Pcre2Data.Instance.Bind(_program.Profile.CharacterTables);
-            var member = new bool[0x10000];
-            var count = 0;
-            for (var c = 0; c <= 0xFFFF; c++)
-            {
-                if (member[c] = EqualUncharged(n.Operand, c, n.Flags, n.ExtraFlags, data))
-                {
-                    count++;
-                }
-            }
-
-            if (count == 1 && member[n.Operand] && !loopAtom)
+            var members = _referenceClasses ? ReferenceLiteral(n, data) : LiteralRanges(n, data);
+            if (members.Count == 1 && members[0].First == n.Operand && members[0].Last == n.Operand && !loopAtom)
             {
                 return Alloc(new() { Op = KernelOp.Literal, Next = next, Operand = n.Operand });
             }
 
-            var cls = MakeClass(member);
+            var cls = MakeClass(members);
             if (cls is null)
             {
                 return next;
@@ -396,18 +394,7 @@ internal static class Pcre2KernelPlan
             }
 
             var data = Pcre2Data.Instance.Bind(_program.Profile.CharacterTables);
-            var member = new bool[0x10000];
-            for (var c = 0; c <= 0xFFFF; c++)
-            {
-                member[c] = id switch
-                {
-                    -1 => (n.Flags & Pcre2CompileFlags.Dotall) != 0 || c != '\n',
-                    -2 => Pcre2CharacterOps.Word(c, n.Flags, n.ExtraFlags, data),
-                    _ => ClassUncharged(n, id, c, data)
-                };
-            }
-
-            var cls = MakeClass(member);
+            var cls = MakeClass(_referenceClasses ? ReferenceSet(n, id, data) : SetRanges(n, id, data));
             if (cls is not null)
             {
                 _sets[key] = cls;
@@ -416,24 +403,9 @@ internal static class Pcre2KernelPlan
             return cls;
         }
 
-        private CharacterClass? MakeClass(bool[] member)
+        // positive: the members as sorted, disjoint, non-adjacent BMP ranges.
+        private CharacterClass? MakeClass(List<CharacterRange> positive)
         {
-            var positive = new List<CharacterRange>();
-            for (var c = 0; c < member.Length; c++)
-            {
-                if (!member[c])
-                {
-                    continue;
-                }
-
-                var first = c;
-                while (c + 1 < member.Length && member[c + 1])
-                {
-                    c++;
-                }
-
-                positive.Add(new(first, c));
-            }
             var complement = new List<CharacterRange>();
             var cursor = 0;
             foreach (var r in positive)
@@ -533,6 +505,183 @@ internal static class Pcre2KernelPlan
             }
 
             return tail;
+        }
+
+        // The members of a caseless literal. Only these can equal it: itself, its other case and case set, the 256 code
+        // units the character tables fold, and the Turkish i forms.
+        private static List<CharacterRange> LiteralRanges(Pcre2Node n, Pcre2DataView data)
+        {
+            var record = Pcre2CharacterOps.Record(n.Operand, data);
+            var candidates = new List<int>(260 + record.CaseSetCount) { n.Operand, n.Operand + record.OtherCaseDelta, 0x130, 0x131 };
+            for (var c = 0; c <= 0xFF; c++)
+            {
+                candidates.Add(c);
+            }
+
+            foreach (var equivalent in data.CaseSets.Slice(record.CaseSetOffset, record.CaseSetCount))
+            {
+                candidates.Add(equivalent);
+            }
+
+            var members = new List<int>();
+            foreach (var c in candidates)
+            {
+                if (c is >= 0 and <= 0xFFFF && EqualUncharged(n.Operand, c, n.Flags, n.ExtraFlags, data))
+                {
+                    members.Add(c);
+                }
+            }
+
+            return Ranges.FromMembers(members);
+        }
+
+        private static List<CharacterRange> ReferenceLiteral(Pcre2Node n, Pcre2DataView data)
+        {
+            var members = new List<int>();
+            for (var c = 0; c <= 0xFFFF; c++)
+            {
+                if (EqualUncharged(n.Operand, c, n.Flags, n.ExtraFlags, data))
+                {
+                    members.Add(c);
+                }
+            }
+
+            return Ranges.FromMembers(members);
+        }
+
+        // id >= 0: a PCRE2 class table entry; -1: dot; -2: the word-character set.
+        private List<CharacterRange> SetRanges(Pcre2Node n, int id, Pcre2DataView data)
+        {
+            if (id == -1)
+            {
+                return (n.Flags & Pcre2CompileFlags.Dotall) != 0 ? [new(0, 0xFFFF)] : [new(0, '\n' - 1), new('\n' + 1, 0xFFFF)];
+            }
+
+            if (id == -2)
+            {
+                if ((n.Flags & Pcre2CompileFlags.Ucp) != 0 && (n.ExtraFlags & Pcre2ExtraFlags.AsciiBsw) == 0)
+                {
+                    return [.. Ranges.UcpWord(data)];
+                }
+
+                var word = new List<int>();
+                for (var c = 0; c <= 0xFF; c++)
+                {
+                    if (Pcre2CharacterOps.Word(c, n.Flags, n.ExtraFlags, data))
+                    {
+                        word.Add(c);
+                    }
+                }
+
+                return Ranges.FromMembers(word);
+            }
+
+            // ClassUncharged's evaluation order, item by item, on ranges.
+            var items = new List<CharacterRange>[id + 1];
+            for (var i = 0; i <= id; i++)
+            {
+                var item = _program.Classes[i];
+                items[i] = item.Kind switch
+                {
+                    Pcre2ClassKind.Intervals => IntervalRanges(_program.Intervals.Slice(item.Intervals.Offset, item.Intervals.Count),
+                        n.Flags, n.ExtraFlags, data),
+                    Pcre2ClassKind.Property => [.. Ranges.Property(item.Property, data)],
+                    Pcre2ClassKind.TableClass => TableRanges(item.TableClass, n.Flags, data),
+                    Pcre2ClassKind.Union => Ranges.Union(items[item.Left], items[item.Right]),
+                    Pcre2ClassKind.Intersection => Ranges.Intersect(items[item.Left], items[item.Right]),
+                    Pcre2ClassKind.Subtraction => Ranges.Intersect(items[item.Left], Ranges.Complement(items[item.Right])),
+                    Pcre2ClassKind.SymmetricDifference => Ranges.Union(
+                        Ranges.Intersect(items[item.Left], Ranges.Complement(items[item.Right])),
+                        Ranges.Intersect(items[item.Right], Ranges.Complement(items[item.Left]))),
+                    Pcre2ClassKind.Complement => Ranges.Complement(items[item.Left]),
+                    _ => throw new InvalidOperationException("Unknown class operation.")
+                };
+            }
+
+            return items[id];
+        }
+
+        private List<CharacterRange> ReferenceSet(Pcre2Node n, int id, Pcre2DataView data)
+        {
+            var members = new List<int>();
+            for (var c = 0; c <= 0xFFFF; c++)
+            {
+                var member = id switch
+                {
+                    -1 => (n.Flags & Pcre2CompileFlags.Dotall) != 0 || c != '\n',
+                    -2 => Pcre2CharacterOps.Word(c, n.Flags, n.ExtraFlags, data),
+                    _ => ClassUncharged(n, id, c, data)
+                };
+                if (member)
+                {
+                    members.Add(c);
+                }
+            }
+
+            return Ranges.FromMembers(members);
+        }
+
+        // The table classes cover the 256 code units the character tables describe; nothing above is a member.
+        private static List<CharacterRange> TableRanges(int table, Pcre2CompileFlags flags, Pcre2DataView data)
+        {
+            var members = new List<int>();
+            for (var c = 0; c <= 0xFF; c++)
+            {
+                if (TableUncharged(c, table, flags, data))
+                {
+                    members.Add(c);
+                }
+            }
+
+            return Ranges.FromMembers(members);
+        }
+
+        // The listed intervals, plus, when caseless, the code points a fold maps into them: only the 256 code units the
+        // character tables flip, the code points with case partners, and the Turkish i forms can be such code points.
+        private static List<CharacterRange> IntervalRanges(ReadOnlySpan<Pcre2Interval> intervals, Pcre2CompileFlags flags,
+            Pcre2ExtraFlags extra, Pcre2DataView data)
+        {
+            var listed = new List<CharacterRange>(intervals.Length);
+            foreach (var interval in intervals)
+            {
+                if (interval.First <= 0xFFFF)
+                {
+                    listed.Add(new(interval.First, Math.Min(interval.Last, 0xFFFF)));
+                }
+            }
+
+            listed = Ranges.Normalize(listed);
+            if ((flags & Pcre2CompileFlags.Caseless) == 0)
+            {
+                return listed;
+            }
+
+            var folded = new List<int>();
+            for (var c = 0; c <= 0xFF; c++)
+            {
+                if (IntervalsUncharged(intervals, c, flags, extra, data))
+                {
+                    folded.Add(c);
+                }
+            }
+
+            foreach (var c in Ranges.Cased(data))
+            {
+                if (c > 0xFF && IntervalsUncharged(intervals, c, flags, extra, data))
+                {
+                    folded.Add(c);
+                }
+            }
+
+            foreach (var c in (ReadOnlySpan<int>)[0x130, 0x131])
+            {
+                if (IntervalsUncharged(intervals, c, flags, extra, data))
+                {
+                    folded.Add(c);
+                }
+            }
+
+            return Ranges.Union(listed, Ranges.FromMembers(folded));
         }
 
         // The interpreter's character predicates without the work charging.
@@ -697,6 +846,170 @@ internal static class Pcre2KernelPlan
                 }
             }
             return false;
+        }
+    }
+
+    // Sorted, disjoint, non-adjacent BMP ranges, and the process-wide caches of the ranges that need every BMP code point.
+    // The Unicode tables are static data, so the caches hold one entry per property (a bounded set) and one UCP word set.
+    private static class Ranges
+    {
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<Pcre2PropertyKey, CharacterRange[]> s_properties = new();
+        private static CharacterRange[]? s_ucpWord;
+        private static int[]? s_cased;
+
+        internal static List<CharacterRange> FromMembers(List<int> members)
+        {
+            members.Sort();
+            var ranges = new List<CharacterRange>();
+            for (var i = 0; i < members.Count; i++)
+            {
+                var first = members[i];
+                var last = first;
+                while (i + 1 < members.Count && members[i + 1] <= last + 1)
+                {
+                    last = Math.Max(last, members[++i]);
+                }
+
+                ranges.Add(new(first, last));
+            }
+
+            return ranges;
+        }
+
+        internal static List<CharacterRange> Normalize(List<CharacterRange> ranges)
+        {
+            ranges.Sort((a, b) => a.First.CompareTo(b.First));
+            var merged = new List<CharacterRange>(ranges.Count);
+            foreach (var r in ranges)
+            {
+                if (merged.Count > 0 && r.First <= merged[^1].Last + 1)
+                {
+                    merged[^1] = new(merged[^1].First, Math.Max(merged[^1].Last, r.Last));
+                }
+                else
+                {
+                    merged.Add(r);
+                }
+            }
+
+            return merged;
+        }
+
+        internal static List<CharacterRange> Union(List<CharacterRange> a, List<CharacterRange> b)
+        {
+            var all = new List<CharacterRange>(a.Count + b.Count);
+            all.AddRange(a);
+            all.AddRange(b);
+            return Normalize(all);
+        }
+
+        internal static List<CharacterRange> Complement(List<CharacterRange> a)
+        {
+            var result = new List<CharacterRange>(a.Count + 1);
+            var cursor = 0;
+            foreach (var r in a)
+            {
+                if (r.First > cursor)
+                {
+                    result.Add(new(cursor, r.First - 1));
+                }
+
+                cursor = r.Last + 1;
+            }
+
+            if (cursor <= 0xFFFF)
+            {
+                result.Add(new(cursor, 0xFFFF));
+            }
+
+            return result;
+        }
+
+        internal static List<CharacterRange> Intersect(List<CharacterRange> a, List<CharacterRange> b)
+        {
+            var result = new List<CharacterRange>();
+            int i = 0, j = 0;
+            while (i < a.Count && j < b.Count)
+            {
+                var first = Math.Max(a[i].First, b[j].First);
+                var last = Math.Min(a[i].Last, b[j].Last);
+                if (first <= last)
+                {
+                    result.Add(new(first, last));
+                }
+
+                if (a[i].Last < b[j].Last)
+                {
+                    i++;
+                }
+                else
+                {
+                    j++;
+                }
+            }
+
+            return result;
+        }
+
+        internal static CharacterRange[] Property(Pcre2PropertyKey property, Pcre2DataView data)
+        {
+            if (s_properties.TryGetValue(property, out var cached))
+            {
+                return cached;
+            }
+
+            var members = new List<int>();
+            for (var c = 0; c <= 0xFFFF; c++)
+            {
+                if (Pcre2CharacterOps.Property(c, property, data))
+                {
+                    members.Add(c);
+                }
+            }
+
+            return s_properties.GetOrAdd(property, FromMembers(members).ToArray());
+        }
+
+        internal static CharacterRange[] UcpWord(Pcre2DataView data)
+        {
+            if (Volatile.Read(ref s_ucpWord) is { } cached)
+            {
+                return cached;
+            }
+
+            var members = new List<int>();
+            for (var c = 0; c <= 0xFFFF; c++)
+            {
+                if (Pcre2CharacterOps.Word(c, Pcre2CompileFlags.Ucp, Pcre2ExtraFlags.None, data))
+                {
+                    members.Add(c);
+                }
+            }
+
+            var ranges = FromMembers(members).ToArray();
+            return Interlocked.CompareExchange(ref s_ucpWord, ranges, null) ?? ranges;
+        }
+
+        // The BMP code points with a case partner (another case or a case set): the only ones a caseless fold can move.
+        internal static int[] Cased(Pcre2DataView data)
+        {
+            if (Volatile.Read(ref s_cased) is { } cached)
+            {
+                return cached;
+            }
+
+            var members = new List<int>();
+            for (var c = 0; c <= 0xFFFF; c++)
+            {
+                var record = Pcre2CharacterOps.Record(c, data);
+                if (record.OtherCaseDelta != 0 || record.CaseSetCount != 0)
+                {
+                    members.Add(c);
+                }
+            }
+
+            var cased = members.ToArray();
+            return Interlocked.CompareExchange(ref s_cased, cased, null) ?? cased;
         }
     }
 }

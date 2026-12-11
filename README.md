@@ -365,8 +365,9 @@ Console.WriteLine(pattern.IsMatch("ababc")); // True
 
 `ExecutionBackend` reports `Compiled` only for source-generated kernels; Auto's
 interpreted kernels, like every other run-time tier, report `Interpreted`.
-Kernels run in reusable workspaces, which reserve their backtrack stack; one-shot
-conveniences such as `pattern.IsMatch(...)` use the interpreter alone.
+Kernels are planned on a pattern's first search through a reusable workspace,
+not at parse, and run there with their backtrack stack; one-shot conveniences
+such as `pattern.IsMatch(...)` use the interpreter alone and never plan.
 `RegexExecutionMode.Interpreted` selects the reference interpreter without
 accelerators, which is the differential oracle.
 

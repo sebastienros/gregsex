@@ -39,7 +39,13 @@ plan builder does not model, plans over the lowering limits, and patterns a
 direct accelerated plan already serves keep the flavor executor and its
 accelerators.
 
-Auto attaches interpreted kernels (`CoreKernelInterpreter`) at parse time when:
+Auto plans and attaches interpreted kernels (`CoreKernelInterpreter`) on a
+pattern's first need, not at parse: the first capacity query or search of a
+reusable workspace, or the first `RetainedBytes` query. Parsing in Auto costs
+what parsing in Interpreted does, and a pattern that is never searched (a
+grammar rule a scanner never reaches, say) never pays for planning. Planning is
+deterministic and published once; concurrent first uses agree on one executor.
+The pattern gets kernels when:
 
 - the planner lowers the pattern;
 - their estimated retained bytes fit what `MaxPlanBytes` and
@@ -65,8 +71,17 @@ interpreter unchanged:
 The required workspace capacity of a pattern with kernels includes the kernel
 stack (3 × 4096 ints of scratch). One-shot conveniences (`RegexPattern.IsMatch`,
 `XsdFunctions.IsValid`, `OnigurumaPattern.IsMatch`) create an interpreter-only
-workspace instead: a stack allocated for one search costs more than the kernel
-saves on it.
+workspace instead and never plan: a stack allocated for one search costs more
+than the kernel saves on it. Binding generated kernels plans from the flavor
+executor and never plans interpreted ones.
+
+Planning must stay cheap enough to run at a pattern's first use. Plan builders
+resolve classes from ranges, not by evaluating every code unit: the PCRE2
+builder evaluates the interpreter's predicates only on the code units the
+character tables cover, the code points with case partners and the Turkish i
+forms, caches the ranges of each Unicode property and of the UCP word set once
+per process, and combines class items with set algebra. Its reference path,
+which evaluates every BMP code unit, must give the same plan.
 
 Interpreted and generated kernels implement one `CoreKernel` contract: the same
 result codes, work counts, capture slots and backtrack-stack encoding.
@@ -112,7 +127,7 @@ and running revisions always agree. The internal `SourcePlanner`,
 `KernelEmitter` and `CoreKernelPlan` remain internal.
 
 Oniguruma patterns follow the same tiers: `OnigurumaCompileOptions.ExecutionMode`
-(Auto by default) attaches interpreted kernels at parse time, generated kernels
+(Auto by default) attaches interpreted kernels on the first kernel search, generated kernels
 replace them through `WithGeneratedKernels`, and the matcher owns every case the
 kernel does not model; see [oniguruma.md](oniguruma.md).
 

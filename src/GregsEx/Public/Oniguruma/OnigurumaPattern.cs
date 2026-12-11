@@ -17,14 +17,35 @@ public sealed class OnigurumaPattern
     internal string Source { get; }
     internal OnigurumaCompileOptions CompileOptions { get; }
 
-    // Kernels over the lowered plan (interpreted ones Auto attaches, or source-generated ones), or null: the interpreter
-    // then serves every search.
-    internal CoreKernel? PlainKernel { get; }
-    internal CoreKernel? CaptureKernel { get; }
+    // Kernels over the lowered plan (interpreted ones Auto attaches, or source-generated ones), or null: the matcher then
+    // serves every search. Null in _kernels while Auto's are still to be planned: the first search that may run them
+    // plans them once (see ResolveKernels), so a parse, or a pattern a scanner never reaches, pays nothing for planning.
+    private Kernels? _kernels;
     private readonly bool _generated;
 
-    // Whether kernels (interpreted or generated) run this pattern's searches in front of the matcher.
+    private sealed class Kernels(CoreKernel? plain, CoreKernel? capture)
+    {
+        internal static readonly Kernels None = new(null, null);
+        internal CoreKernel? Plain { get; } = plain;
+        internal CoreKernel? Capture { get; } = capture;
+    }
+
+    internal CoreKernel? PlainKernel => (Volatile.Read(ref _kernels) ?? ResolveKernels()).Plain;
+    internal CoreKernel? CaptureKernel => (Volatile.Read(ref _kernels) ?? ResolveKernels()).Capture;
+
+    // Whether kernels (interpreted or generated) run this pattern's searches in front of the matcher. Plans Auto's kernels
+    // if they are still to be planned.
     internal bool HasKernels => PlainKernel is not null;
+
+    // Whether the kernels are settled: false only while Auto's are still to be planned. For tests.
+    internal bool KernelsPlanned => Volatile.Read(ref _kernels) is not null;
+
+    // Planning is deterministic, so concurrent first uses agree; the first to publish wins.
+    private Kernels ResolveKernels()
+    {
+        var kernels = OnigCompiledSearch.TryCreateKernels(this, out var plain, out var capture, out _) ? new Kernels(plain, capture) : Kernels.None;
+        return Interlocked.CompareExchange(ref _kernels, kernels, null) ?? kernels;
+    }
 
     /// <summary>The syntax and data identity.</summary>
     public OnigurumaProfile Profile { get; }
@@ -45,6 +66,7 @@ public sealed class OnigurumaPattern
         Source = source;
         CompileOptions = options;
         MatchLimits = options.DefaultMatchLimits;
+        _kernels = options.ExecutionMode == RegexExecutionMode.Auto ? null : Kernels.None;
     }
 
     private OnigurumaPattern(OnigurumaPattern source, CoreKernel plain, CoreKernel capture, bool generated)
@@ -54,8 +76,7 @@ public sealed class OnigurumaPattern
         Source = source.Source;
         CompileOptions = source.CompileOptions;
         MatchLimits = source.MatchLimits;
-        PlainKernel = plain;
-        CaptureKernel = capture;
+        _kernels = new Kernels(plain, capture);
         _generated = generated;
     }
 
@@ -145,14 +166,8 @@ public sealed class OnigurumaPattern
             var source = pattern.ToString();
             var program = OnigCompiler.Compile(source, inline,
                 (flags & OnigurumaOptions.CaptureGroup) != 0, (flags & OnigurumaOptions.DontCaptureGroup) != 0, options.Limits);
+            // Auto's interpreted kernels are planned on first use, not here.
             result = new OnigurumaPattern(program, profile, source, options);
-            // Auto's kernel tier: interpreted kernels where the planner lowers the pattern; otherwise the matcher alone.
-            if (options.ExecutionMode == RegexExecutionMode.Auto
-                && OnigCompiledSearch.TryCreateKernels(result, out var plain, out var capture, out _))
-            {
-                result = new OnigurumaPattern(result, plain!, capture!, generated: false);
-            }
-
             return true;
         }
         catch (OnigSyntaxException e)

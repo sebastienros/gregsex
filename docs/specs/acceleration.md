@@ -31,8 +31,9 @@ Limits, cancellation, timeouts, capacity failures, and invalid input never becom
 The [kernel tiers](compilation.md) share one plan and one `CoreKernel` contract.
 `KernelPlanner` lowers eligible UTF-16 programs to a `CoreKernelPlan` within
 `LoweringLimits` (8192 nodes, nesting 64, an estimated kernel size of 256 KiB);
-a declined plan is known ineligibility, never an error. Auto attaches
-`CoreKernelInterpreter` kernels for a lowered plan; the source generator emits
+a declined plan is known ineligibility, never an error. Auto plans on a
+pattern's first need and attaches `CoreKernelInterpreter` kernels for a lowered
+plan; the source generator emits
 the same plan as C#. Kernel implementation lives in `Execution/Compiled/` and the
 public binding (`WithGeneratedKernels`) in `Public/Kernels/`.
 
