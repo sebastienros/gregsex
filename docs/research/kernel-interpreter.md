@@ -140,11 +140,25 @@ Measured with a console loop (net10.0 JIT, same host as above, informational), p
 | PCRE2 | ~96–109 µs | ~96–106 µs | ~190–280 µs | ~175–195 µs |
 
 Before lazy planning, Auto parses cost about 5.7 µs (RegularCore), 30 µs (ECMAScript) and 1.8 ms (PCRE2), and the PCRE2
-first use about 2.2 ms. The remaining first-use gap is ECMAScript planning (about 40 µs) and the kernel stack the
+first use about 2.2 ms. The remaining first-use gap was then ECMAScript planning (about 40 µs) and the kernel stack the
 workspace reserves (about 48 KB).
+
+The ECMAScript plan builder then moved to ranges too: sets, the word class and caseless literals fold through a per-table
+index of the case mapping (sorted by target, plus a bitmap of the code units it touches) instead of a 64K-entry array per
+set. Measured with the same loop on a later, slower host (net10.0 JIT, informational), 16 sample patterns, both trees
+built side by side; first use, Auto:
+
+| ECMAScript flags | Interpreted | Auto before | Auto after |
+| --- | ---: | ---: | ---: |
+| none | ~65 µs, 387 KB | ~96–99 µs, 429 KB | ~73 µs, 396 KB |
+| `i` | ~75–80 µs, 388 KB | ~141–152 µs, 500 KB | ~101–103 µs, 407 KB |
+| `iu` | ~80–84 µs, 389 KB | ~177–195 µs, 557 KB | ~115–116 µs, 411 KB |
+
+Planning a large folded class (`[^\s]`, or `\p{L}` under `iu`) went from about 190–210 µs to about 25–42 µs warmed.
 
 Still open:
 - Re-measure the README tiers (`ReadmeBenchmarks`) and the release manifest with the kernel tier, using longer,
   contention-controlled runs, before publishing numbers in `docs/release/performance.md`.
 - Investigate why the interpreter is slower under NativeAOT than on JIT.
-- ECMAScript planning cost (about 40 µs per pattern at first use).
+- The rest of the ECMAScript first-use gap (about 8–35 µs per pattern): plan analysis, interpreter decoding and the
+  kernel stack.

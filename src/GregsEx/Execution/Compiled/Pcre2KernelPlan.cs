@@ -849,7 +849,7 @@ internal static class Pcre2KernelPlan
         }
     }
 
-    // Sorted, disjoint, non-adjacent BMP ranges, and the process-wide caches of the ranges that need every BMP code point.
+    // Range algebra (CharacterRangeAlgebra), and the process-wide caches of the ranges that need every BMP code point.
     // The Unicode tables are static data, so the caches hold one entry per property (a bounded set) and one UCP word set.
     private static class Ranges
     {
@@ -857,99 +857,15 @@ internal static class Pcre2KernelPlan
         private static CharacterRange[]? s_ucpWord;
         private static int[]? s_cased;
 
-        internal static List<CharacterRange> FromMembers(List<int> members)
-        {
-            members.Sort();
-            var ranges = new List<CharacterRange>();
-            for (var i = 0; i < members.Count; i++)
-            {
-                var first = members[i];
-                var last = first;
-                while (i + 1 < members.Count && members[i + 1] <= last + 1)
-                {
-                    last = Math.Max(last, members[++i]);
-                }
+        internal static List<CharacterRange> FromMembers(List<int> members) => CharacterRangeAlgebra.FromMembers(members);
 
-                ranges.Add(new(first, last));
-            }
+        internal static List<CharacterRange> Normalize(List<CharacterRange> ranges) => CharacterRangeAlgebra.Normalize(ranges);
 
-            return ranges;
-        }
+        internal static List<CharacterRange> Union(List<CharacterRange> a, List<CharacterRange> b) => CharacterRangeAlgebra.Union(a, b);
 
-        internal static List<CharacterRange> Normalize(List<CharacterRange> ranges)
-        {
-            ranges.Sort((a, b) => a.First.CompareTo(b.First));
-            var merged = new List<CharacterRange>(ranges.Count);
-            foreach (var r in ranges)
-            {
-                if (merged.Count > 0 && r.First <= merged[^1].Last + 1)
-                {
-                    merged[^1] = new(merged[^1].First, Math.Max(merged[^1].Last, r.Last));
-                }
-                else
-                {
-                    merged.Add(r);
-                }
-            }
+        internal static List<CharacterRange> Complement(List<CharacterRange> a) => CharacterRangeAlgebra.Complement(a);
 
-            return merged;
-        }
-
-        internal static List<CharacterRange> Union(List<CharacterRange> a, List<CharacterRange> b)
-        {
-            var all = new List<CharacterRange>(a.Count + b.Count);
-            all.AddRange(a);
-            all.AddRange(b);
-            return Normalize(all);
-        }
-
-        internal static List<CharacterRange> Complement(List<CharacterRange> a)
-        {
-            var result = new List<CharacterRange>(a.Count + 1);
-            var cursor = 0;
-            foreach (var r in a)
-            {
-                if (r.First > cursor)
-                {
-                    result.Add(new(cursor, r.First - 1));
-                }
-
-                cursor = r.Last + 1;
-            }
-
-            if (cursor <= 0xFFFF)
-            {
-                result.Add(new(cursor, 0xFFFF));
-            }
-
-            return result;
-        }
-
-        internal static List<CharacterRange> Intersect(List<CharacterRange> a, List<CharacterRange> b)
-        {
-            var result = new List<CharacterRange>();
-            int i = 0, j = 0;
-            while (i < a.Count && j < b.Count)
-            {
-                var first = Math.Max(a[i].First, b[j].First);
-                var last = Math.Min(a[i].Last, b[j].Last);
-                if (first <= last)
-                {
-                    result.Add(new(first, last));
-                }
-
-                if (a[i].Last < b[j].Last)
-                {
-                    i++;
-                }
-                else
-                {
-                    j++;
-                }
-            }
-
-            return result;
-        }
+        internal static List<CharacterRange> Intersect(List<CharacterRange> a, List<CharacterRange> b) => CharacterRangeAlgebra.Intersect(a, b);
 
         internal static CharacterRange[] Property(Pcre2PropertyKey property, Pcre2DataView data)
         {

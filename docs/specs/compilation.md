@@ -80,8 +80,12 @@ resolve classes from ranges, not by evaluating every code unit: the PCRE2
 builder evaluates the interpreter's predicates only on the code units the
 character tables cover, the code points with case partners and the Turkish i
 forms, caches the ranges of each Unicode property and of the UCP word set once
-per process, and combines class items with set algebra. Its reference path,
-which evaluates every BMP code unit, must give the same plan.
+per process, and combines class items with set algebra. The ECMAScript builder
+folds a set through an index of the case mapping built once per case table: the
+mappings sorted by target, walked forward over the set's ranges, and a bitmap of
+the code units the mapping touches, so folding costs the set's ranges and the
+mappings they reach rather than the BMP. Each builder's reference path, which
+evaluates every BMP code unit, must give the same plan.
 
 Interpreted and generated kernels implement one `CoreKernel` contract: the same
 result codes, work counts, capture slots and backtrack-stack encoding.

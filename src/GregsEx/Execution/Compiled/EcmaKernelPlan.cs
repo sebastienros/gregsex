@@ -15,12 +15,14 @@ namespace GregsEx.Execution.Compiled;
 // instead of approximating them.
 internal static class EcmaKernelPlan
 {
+    // referenceClasses: build sets, the word class and caseless literals by evaluating every BMP code unit (the
+    // reference), for parity tests.
     internal static bool TryCreate(EcmaProgram program, EcmaCaseTables tables, in LoweringLimits limits,
         out CoreKernelPlan? plan, out string reason, char[]? requiredSet = null, string? requiredLiteral = null,
-        int requiredLiteralMinOffset = 0)
+        int requiredLiteralMinOffset = 0, bool referenceClasses = false)
     {
         plan = null;
-        var builder = new Builder(program, tables, limits);
+        var builder = new Builder(program, tables, limits, referenceClasses);
         if (!builder.TryBuild(out var nodes, out reason))
         {
             return false;
@@ -45,13 +47,15 @@ internal static class EcmaKernelPlan
         private readonly Dictionary<bool, CharacterClass> _words = [];
         private readonly ProfileDescriptor _descriptor;
         private readonly bool[] _nullable;
+        private readonly bool _referenceClasses;
         private string? _failure;
         private bool _backward;
 
-        internal Builder(EcmaProgram program, EcmaCaseTables tables, in LoweringLimits limits)
+        internal Builder(EcmaProgram program, EcmaCaseTables tables, in LoweringLimits limits, bool referenceClasses)
         {
             _program = program;
             _tables = tables;
+            _referenceClasses = referenceClasses;
             _unicode = program.Profile.IsUnicodeAware;
             _maxNodes = limits.MaxNodes / 16;
             ProfileDescriptor.TryCreate(new RegularCoreProfile(RegularCoreMode.Utf16CodeUnits), RegexInputKind.Utf16, out var descriptor, out _);
@@ -217,7 +221,7 @@ internal static class EcmaKernelPlan
 
             if (!_literals.TryGetValue((value, true), out var cached))
             {
-                var members = FoldMembers(value);
+                var members = _referenceClasses ? ReferenceFoldMembers(value) : FoldMembers(value);
                 if (members.Count == 1)
                 {
                     cached = (null, false);
@@ -318,8 +322,31 @@ internal static class EcmaKernelPlan
             return point;
         }
 
-        // Every BMP code unit whose canonical form equals that of the literal.
+        private FoldIndex Index => FoldIndex.For(_tables, _unicode);
+
+        // Every BMP code unit whose canonical form equals that of the literal, from the fold index: the code units that fold
+        // to the literal's canonical form, that form itself unless it folds elsewhere, and the literal.
         private List<int> FoldMembers(int value)
+        {
+            var target = Canonical(value);
+            var members = new List<int>();
+            var index = Index;
+            index.AddSourcesOf(target, members);
+            if (!index.IsSource(target) && target <= 0xFFFF)
+            {
+                members.Add(target);
+            }
+
+            if (!members.Contains(value))
+            {
+                members.Add(value);
+            }
+
+            members.Sort();
+            return members;
+        }
+
+        private List<int> ReferenceFoldMembers(int value)
         {
             var target = Canonical(value);
             var members = new List<int>();
@@ -427,6 +454,54 @@ internal static class EcmaKernelPlan
                 return cached;
             }
 
+            var (ranges, sensitive) = _referenceClasses ? ReferenceSetMembers(setId, fold) : SetMembers(setId, fold);
+            var cls = MakeClass(ranges, out var ok);
+            if (!ok)
+            { Fail("A character set exceeds the class bound."); return default; }
+            return _sets[(setId, fold)] = (cls!, sensitive);
+        }
+
+        // The set's BMP ranges. Folding gives each code unit the case mapping touches the membership of what it maps to, and
+        // leaves every other code unit as listed; in Unicode mode a set holding any surrogate holds all of them.
+        private (List<CharacterRange> Ranges, bool Sensitive) SetMembers(int setId, bool fold)
+        {
+            var set = _program.Sets[setId];
+            var intervals = _program.Intervals.Slice(set.IntervalOffset, set.IntervalCount);
+            var listed = new List<CharacterRange>(intervals.Length);
+            var sensitive = false;
+            foreach (var iv in intervals)
+            {
+                if (iv.Last > 0xFFFF)
+                {
+                    sensitive = true;
+                }
+
+                if (iv.First <= 0xFFFF)
+                {
+                    listed.Add(new(iv.First, Math.Min(iv.Last, 0xFFFF)));
+                }
+            }
+
+            var ranges = CharacterRangeAlgebra.Normalize(listed);
+            if (fold)
+            {
+                ranges = Index.Fold(ranges, sensitive ? intervals : default);
+            }
+
+            if (_unicode)
+            {
+                sensitive |= CharacterRangeAlgebra.Intersects(ranges, 0xD800, 0xDFFF);
+                if (sensitive)
+                {
+                    ranges = CharacterRangeAlgebra.Union(ranges, [new(0xD800, 0xDFFF)]);
+                }
+            }
+
+            return (ranges, sensitive);
+        }
+
+        private (List<CharacterRange> Ranges, bool Sensitive) ReferenceSetMembers(int setId, bool fold)
+        {
             var set = _program.Sets[setId];
             var intervals = _program.Intervals.Slice(set.IntervalOffset, set.IntervalCount);
             var member = new bool[0x10000];
@@ -466,13 +541,11 @@ internal static class EcmaKernelPlan
                     Array.Fill(member, true, 0xD800, 0x800);
                 }
             }
-            var cls = MakeClass(ToRanges(member), out var ok);
-            if (!ok)
-            { Fail("A character set exceeds the class bound."); return default; }
-            return _sets[(setId, fold)] = (cls!, sensitive);
+
+            return (ToRanges(member), sensitive);
         }
 
-        private static bool ContainsPoint(ReadOnlySpan<EcmaInterval> intervals, int point)
+        internal static bool ContainsPoint(ReadOnlySpan<EcmaInterval> intervals, int point)
         {
             foreach (var iv in intervals)
             {
@@ -493,6 +566,25 @@ internal static class EcmaKernelPlan
                 return cached;
             }
 
+            var cls = MakeClass(_referenceClasses ? ReferenceWordMembers(fold) : WordMembers(fold), out var ok);
+            if (!ok)
+            { Fail("The word class exceeds the class bound."); return null; }
+            return _words[fold] = cls!;
+        }
+
+        private List<CharacterRange> WordMembers(bool fold)
+        {
+            List<CharacterRange> ascii = [new('0', '9'), new('A', 'Z'), new('_', '_'), new('a', 'z')];
+            if (!fold)
+            {
+                return ascii;
+            }
+
+            return Index.Fold(ascii, default);
+        }
+
+        private List<CharacterRange> ReferenceWordMembers(bool fold)
+        {
             var member = new bool[0x10000];
             for (var c = 0; c < 128; c++)
             {
@@ -510,10 +602,161 @@ internal static class EcmaKernelPlan
                     }
                 }
             }
-            var cls = MakeClass(ToRanges(member), out var ok);
-            if (!ok)
-            { Fail("The word class exceeds the class bound."); return null; }
-            return _words[fold] = cls!;
+
+            return ToRanges(member);
         }
+    }
+
+    // A case-mapping table indexed by target, built once per case-table instance and kind (Unicode simple fold or legacy
+    // uppercase): the code units that map to a canonical form, and a bitmap of every BMP code unit the mapping touches.
+    private sealed class FoldIndex
+    {
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<EcmaCaseTables, FoldIndex[]> s_indexes = new();
+        private readonly EcmaCaseMapping[] _byTarget;
+        private readonly int[] _sources;
+
+        // The BMP code units the mapping touches, one bit each.
+        private readonly ulong[] _touched = new ulong[CharacterRangeAlgebra.BmpWords];
+
+        // The mappings from a BMP code unit to a code point above the BMP.
+        private readonly EcmaCaseMapping[] _toAstral;
+
+        private FoldIndex(ReadOnlySpan<EcmaCaseMapping> mappings)
+        {
+            _byTarget = mappings.ToArray();
+            Array.Sort(_byTarget, (a, b) => a.Target != b.Target ? a.Target.CompareTo(b.Target) : a.Source.CompareTo(b.Source));
+            var sources = new List<int>(mappings.Length);
+            foreach (var m in mappings)
+            {
+                sources.Add(m.Source);
+            }
+
+            sources.Sort();
+            _sources = sources.ToArray();
+            foreach (var source in _sources)
+            {
+                if (source <= 0xFFFF)
+                {
+                    CharacterRangeAlgebra.SetBit(_touched, source);
+                }
+            }
+
+            var toAstral = new List<EcmaCaseMapping>();
+            foreach (var m in mappings)
+            {
+                if (m.Source <= 0xFFFF && m.Target > 0xFFFF)
+                {
+                    toAstral.Add(m);
+                }
+            }
+
+            _toAstral = toAstral.ToArray();
+        }
+
+        internal static FoldIndex For(EcmaCaseTables tables, bool unicode)
+            => s_indexes.GetValue(tables, static t => [new FoldIndex(t.LegacyUppercase), new FoldIndex(t.UnicodeFold)])[unicode ? 1 : 0];
+
+        // The BMP code units that map to target.
+        internal void AddSourcesOf(int target, List<int> into) => AddSources(target, target, into);
+
+        // The given BMP ranges after folding: each code unit the mapping touches takes the membership of what it maps to (a
+        // BMP target in the ranges, or a target above the BMP that the astral intervals hold); every other code unit keeps
+        // its own. A bitmap of the BMP keeps this linear in the ranges, the mappings they reach and the bitmap's words.
+        internal List<CharacterRange> Fold(List<CharacterRange> ranges, ReadOnlySpan<EcmaInterval> astral)
+        {
+            Span<ulong> bits = stackalloc ulong[CharacterRangeAlgebra.BmpWords];
+            bits.Clear();
+
+            // Only the words between the lowest and highest code unit set are read back.
+            int low = bits.Length, high = -1;
+            foreach (var r in ranges)
+            {
+                CharacterRangeAlgebra.SetRange(bits, r.First, r.Last);
+                low = Math.Min(low, r.First >> 6);
+                high = Math.Max(high, r.Last >> 6);
+            }
+
+            for (var w = low; w <= high; w++)
+            {
+                bits[w] &= ~_touched[w];
+            }
+
+            // The ranges are sorted, so the walk over the target-sorted mappings only moves forward.
+            var next = 0;
+            foreach (var r in ranges)
+            {
+                for (next = LowerBound(r.First, next); next < _byTarget.Length && _byTarget[next].Target <= r.Last; next++)
+                {
+                    Map(bits, _byTarget[next].Source, ref low, ref high);
+                }
+            }
+
+            if (!astral.IsEmpty)
+            {
+                foreach (var m in _toAstral)
+                {
+                    if (Builder.ContainsPoint(astral, m.Target))
+                    {
+                        Map(bits, m.Source, ref low, ref high);
+                    }
+                }
+            }
+
+            return high < low ? [] : CharacterRangeAlgebra.FromBits(bits.Slice(low, high - low + 1), low);
+        }
+
+        private static void Map(Span<ulong> bits, int source, ref int low, ref int high)
+        {
+            if (source <= 0xFFFF)
+            {
+                CharacterRangeAlgebra.SetBit(bits, source);
+                low = Math.Min(low, source >> 6);
+                high = Math.Max(high, source >> 6);
+            }
+        }
+
+        private void AddSources(int firstTarget, int lastTarget, List<int> into)
+        {
+            for (var i = LowerBound(firstTarget); i < _byTarget.Length && _byTarget[i].Target <= lastTarget; i++)
+            {
+                if (_byTarget[i].Source <= 0xFFFF)
+                {
+                    into.Add(_byTarget[i].Source);
+                }
+            }
+        }
+
+        private int LowerBound(int target) => LowerBound(target, 0);
+
+        // The first index from start whose target is at least the given one: gallop from start, then search the last step.
+        private int LowerBound(int target, int start)
+        {
+            int lo = start, step = 1;
+            while (lo < _byTarget.Length && _byTarget[lo].Target < target)
+            {
+                start = lo + 1;
+                lo += step;
+                step <<= 1;
+            }
+
+            var hi = Math.Min(lo, _byTarget.Length);
+            lo = start;
+            while (lo < hi)
+            {
+                var mid = lo + (hi - lo) / 2;
+                if (_byTarget[mid].Target < target)
+                {
+                    lo = mid + 1;
+                }
+                else
+                {
+                    hi = mid;
+                }
+            }
+
+            return lo;
+        }
+
+        internal bool IsSource(int point) => Array.BinarySearch(_sources, point) >= 0;
     }
 }
