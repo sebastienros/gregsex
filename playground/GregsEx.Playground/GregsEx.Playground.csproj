@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk.BlazorWebAssembly">
+  <!-- The GregsEx playground, published to https://sebastienros.github.io/gregsex/playground/ by
+       .github/workflows/docs.yml. The logic is in GregsEx.Playground.Core, tested by GregsEx.Playground.Tests. -->
+  <PropertyGroup>
+    <RootNamespace>GregsEx.Playground</RootNamespace>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <OverrideHtmlAssetPlaceholders>true</OverrideHtmlAssetPlaceholders>
+    <BlazorEnableCompression>true</BlazorEnableCompression>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <PublishTrimmed>true</PublishTrimmed>
+    <!-- -p:GregsExPlaygroundAot=true compiles to WebAssembly ahead of time on publish (requires wasm-tools). -->
+    <RunAOTCompilation Condition="'$(GregsExPlaygroundAot)' == 'true'">true</RunAOTCompilation>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly" />
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.DevServer" PrivateAssets="all" />
+    <ProjectReference Include="../GregsEx.Playground.Core/GregsEx.Playground.Core.csproj" />
+  </ItemGroup>
+  <!-- Copy the repository logo into wwwroot/logo.svg at build time instead of duplicating it in git. -->
+  <ItemGroup>
+    <PlaygroundAsset Include="$(RepoRoot)assets/logo.svg" Destination="wwwroot/logo.svg" />
+  </ItemGroup>
+  <Target Name="CopyPlaygroundAssets" BeforeTargets="AssignTargetPaths;ResolveProjectStaticWebAssets" Inputs="@(PlaygroundAsset)" Outputs="@(PlaygroundAsset->'%(Destination)')">
+    <Copy SourceFiles="@(PlaygroundAsset)" DestinationFiles="@(PlaygroundAsset->'%(Destination)')" SkipUnchangedFiles="true" />
+    <ItemGroup>
+      <Content Remove="@(PlaygroundAsset->'%(Destination)')" />
+      <Content Include="@(PlaygroundAsset->'%(Destination)')" />
+    </ItemGroup>
+  </Target>
+</Project>

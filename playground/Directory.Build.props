@@ -1,0 +1,12 @@
+<Project>
+  <!-- The playground (https://sebastienros.github.io/gregsex/playground/) is an application built by
+       .github/workflows/docs.yml. It inherits repository defaults but does not strong-name itself so it can reference
+       Blazor WebAssembly and Tint packages directly. -->
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+  <PropertyGroup>
+    <SignAssembly>false</SignAssembly>
+    <IsPackable>false</IsPackable>
+    <TargetFramework>net10.0</TargetFramework>
+    <RepoRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)../'))</RepoRoot>
+  </PropertyGroup>
+</Project>

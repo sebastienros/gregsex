@@ -1,0 +1,101 @@
+---
+title: GregsEx
+description: Match with boundaries. Unlike Greg. A fast, low-allocating regular expression library for .NET with explicit ECMAScript, PCRE2, Oniguruma, XML Schema, XPath/XQuery, and POSIX support.
+layout: base.html
+body_class: home
+liquid: true
+---
+<main id="main" class="home" data-pagefind-ignore="all">
+  <section class="hero">
+    <div class="hero__copy">
+      <p class="eyebrow"><span class="eyebrow__dot"></span>Open source, MIT licensed · Zero dependencies</p>
+      <h1 class="hero__title">GregsEx. <em>Match with boundaries.</em> <em>Unlike Greg.</em></h1>
+      <p class="hero__lede">A fast, low-allocating regular expression library for .NET with explicit, versioned <strong>ECMAScript 2025</strong>, <strong>PCRE2 10.46</strong>, <strong>Oniguruma 6.9.10</strong>, <strong>XSD 1.1</strong>, <strong>XPath 3.1</strong>, and <strong>POSIX</strong> profiles. Span-based matching, reusable workspaces, finite limits, and NativeAOT compatibility.</p>
+      <div class="hero__actions">
+        <a class="button button--primary" href="{{ meta.base }}guide/getting-started/">Get started</a>
+        <a class="button button--ghost" href="{{ meta.base }}playground/">Try the playground</a>
+      </div>
+      <div class="install" data-copy-root>
+        <span class="install__prompt" aria-hidden="true">$</span>
+        <code class="install__command">dotnet add package GregsEx</code>
+        <button class="install__copy" type="button" data-copy>Copy</button>
+      </div>
+    </div>
+    <div class="hero__visual" aria-label="C# example using GregsEx with ECMAScript and POSIX profiles">
+      <div class="terminal">
+        <div class="terminal__bar"><span></span><span></span><span></span><p>Program.cs</p></div>
+<pre class="terminal__body"><code><span class="t-accent">using</span> GregsEx;
+
+<span class="t-accent">var</span> pattern = <span class="t-strong">RegexPattern</span>.Parse(
+    <span class="t-ok">@"(?&lt;key&gt;[a-z]+)=(?&lt;value&gt;[0-9]+)"</span>,
+    <span class="t-strong">RegexProfiles</span>.EcmaScript);
+
+<span class="t-accent">using var</span> workspace = pattern.CreateWorkspace();
+<span class="t-accent">ReadOnlySpan&lt;char&gt;</span> input = <span class="t-ok">"count=42"</span>;
+<span class="t-accent">Span&lt;RegexCapture&gt;</span> groups = <span class="t-accent">stackalloc</span> <span class="t-strong">RegexCapture</span>[3];
+
+<span class="t-accent">if</span> (workspace.FindCaptures(input, 0, groups, <span class="t-accent">out var</span> range)
+    == <span class="t-strong">RegexSearchStatus</span>.Match)
+{
+    <span class="t-accent">var</span> value = groups[2];
+    Console.WriteLine(input.Slice(value.Index, value.Length));
+}</code></pre>
+        <div class="terminal__bar terminal__bar--split"><p>Output</p></div>
+<pre class="terminal__body"><code><span class="t-cyan">42</span>  <span class="t-dim">// 0 B allocated on warmed searches</span></code></pre>
+      </div>
+      <img class="hero__mark" src="{{ meta.base }}assets/logo.svg" alt="" width="260" height="260">
+    </div>
+  </section>
+
+  <section class="twelve" aria-labelledby="features-title">
+    <header class="section-head">
+      <p class="section-head__kicker">Features</p>
+      <h2 id="features-title">Choose the language, not just the pattern</h2>
+    </header>
+    <ol class="twelve__grid">
+      <li><span class="n">01</span><h3>ECMAScript 2025</h3><p>ECMA-262 edition 16 with Annex B legacy mode, <code>u</code> and <code>v</code> Unicode sets, lookaround, named captures, <code>LastIndex</code>, replace and split.</p><a href="{{ meta.base }}guide/ecmascript/">ECMAScript guide</a></li>
+      <li><span class="n">02</span><h3>PCRE2 10.46</h3><p>Managed standard 8-bit and 16-bit matcher with recursion, subroutines, <code>\K</code>, <code>(*MARK)</code>, callouts, partial matching, and substitution.</p><a href="{{ meta.base }}guide/pcre2/">PCRE2 guide</a></li>
+      <li><span class="n">03</span><h3>Oniguruma 6.9.10</h3><p>Ruby and TextMate syntax with atomic groups, variable-length lookbehind, subexpression calls, and a multi-pattern line scanner.</p><a href="{{ meta.base }}guide/oniguruma/">Oniguruma guide</a></li>
+      <li><span class="n">04</span><h3>XML Schema &amp; XPath</h3><p>XSD 1.1 whole-value membership with nested class subtraction, plus XPath/XQuery F&amp;O 3.1 <code>Matches</code>, <code>Replace</code>, <code>Tokenize</code>, and <code>AnalyzeString</code>.</p><a href="{{ meta.base }}guide/xml/">XML guide</a></li>
+      <li><span class="n">05</span><h3>POSIX BRE &amp; ERE</h3><p>Issue 7/2018 C-byte profiles with leftmost-longest selection, POSIX submatch precedence, and <code>RegExec</code> / <code>RegError</code>.</p><a href="{{ meta.base }}guide/posix/">POSIX guide</a></li>
+      <li><span class="n">06</span><h3>Span-first &amp; reusable</h3><p>Immutable shareable patterns, reusable workspaces with explicit reservation, and caller-owned capture buffers over UTF-16, UTF-8, or raw bytes.</p><a href="{{ meta.base }}guide/workspaces-and-limits/">Workspaces &amp; limits</a></li>
+      <li><span class="n">07</span><h3>Bounded execution</h3><p>Finite compile, work, and memory ceilings, timeouts, cancellation, and explicit statuses so limits never masquerade as no-match.</p><a href="{{ meta.base }}guide/workspaces-and-limits/">Execution bounds</a></li>
+      <li><span class="n">08</span><h3>NativeAOT &amp; kernels</h3><p>Zero runtime code generation. <code>Auto</code> runs semantic accelerators and interpreted kernels; optional <code>[GeneratedPattern]</code> emits C# kernels at build time.</p><a href="{{ meta.base }}guide/execution-and-source-generation/">Source generation</a></li>
+    </ol>
+  </section>
+
+  <section class="flow" aria-labelledby="code-title">
+    <div class="flow__copy">
+      <p class="section-head__kicker">Source generation</p>
+      <h2 id="code-title">Build-time C# kernels, zero runtime codegen</h2>
+      <p>Attach <code>[GeneratedPattern]</code> to a partial method for any supported flavor to emit specialized C# kernels at compile time. Every mode — interpreted, Auto, and generated — is trimming and NativeAOT clean.</p>
+      <a class="button button--ghost" href="{{ meta.base }}guide/execution-and-source-generation/">Execution &amp; source generation</a>
+    </div>
+    <div class="flow__code">
+<pre data-lang="csharp"><code class="language-csharp">using GregsEx;
+using GregsEx.SourceGeneration;
+
+internal static partial class Patterns
+{
+    [GeneratedPattern("((a)|b)+c")]
+    internal static partial RegexPattern Core();
+
+    [GeneratedPattern(
+        @"[\p{Script=Greek}--[αω]]+",
+        EcmaScriptFlags.UnicodeSets,
+        UnicodeVersion = UnicodeVersion.Unicode17_0)]
+    internal static partial RegexPattern Greek();
+}
+</code></pre>
+    </div>
+  </section>
+
+  <section class="cta">
+    <h2>Test every regex flavor in your browser.</h2>
+    <p>The interactive playground runs GregsEx and .NET's <code>System.Text.RegularExpressions</code> in WebAssembly. Switch profiles, toggle flags, see live Tint syntax colorization, inspect captures, and share links.</p>
+    <a class="button button--primary" href="{{ meta.base }}playground/">Open the playground</a>
+  </section>
+</main>
+<footer class="site-footer">
+  <p>GregsEx is released under the MIT License. This site is built with <a href="https://sebastienros.github.io/douze/">Douze</a> from <a href="{{ meta.repo }}/tree/main/docs">docs/</a>.</p>
+</footer>

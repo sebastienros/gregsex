@@ -1,0 +1,6 @@
+title: GregsEx
+tagline: Match with boundaries. Unlike Greg.
+base: /gregsex/
+repo: https://github.com/sebastienros/gregsex
+edit: https://github.com/sebastienros/gregsex/edit/main/docs/
+nuget: https://www.nuget.org/packages/GregsEx

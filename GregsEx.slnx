@@ -2,6 +2,19 @@
   <Folder Name="/benchmarks/">
     <Project Path="benchmarks/GregsEx.Benchmarks/GregsEx.Benchmarks.csproj" />
   </Folder>
+  <!-- The playground of the documentation site: listed for the IDE, built, tested and published by
+       .github/workflows/docs.yml (docs/README.md). -->
+  <Folder Name="/playground/">
+    <Project Path="playground/GregsEx.Playground.Core/GregsEx.Playground.Core.csproj">
+      <Build Project="false" />
+    </Project>
+    <Project Path="playground/GregsEx.Playground/GregsEx.Playground.csproj">
+      <Build Project="false" />
+    </Project>
+    <Project Path="playground/GregsEx.Playground.Tests/GregsEx.Playground.Tests.csproj">
+      <Build Project="false" />
+    </Project>
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/GregsEx/GregsEx.csproj" />
     <Project Path="src/GregsEx.Generator/GregsEx.Generator.csproj" />

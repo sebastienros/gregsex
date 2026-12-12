@@ -1,0 +1,4 @@
+# Every page of the site is a documentation page, and its content is not Liquid: regex and C# samples
+# contain braces such as {2,4} that must be emitted literally without Liquid parsing.
+layout: doc.html
+liquid: false

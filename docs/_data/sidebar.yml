@@ -1,0 +1,26 @@
+# The navigation of the site: one top-level item per section (header tabs), its items are the sidebar.
+# A bare url is labeled with the title of its page.
+
+- label: Guide
+  href: /gregsex/guide/getting-started/
+  items:
+    - label: Introduction
+      items:
+        - /gregsex/guide/getting-started/
+        - /gregsex/guide/profiles/
+        - /gregsex/guide/workspaces-and-limits/
+    - label: Flavors
+      items:
+        - /gregsex/guide/ecmascript/
+        - /gregsex/guide/pcre2/
+        - /gregsex/guide/oniguruma/
+        - /gregsex/guide/xml/
+        - /gregsex/guide/posix/
+        - /gregsex/guide/regular-core/
+    - label: Execution & deployment
+      items:
+        - /gregsex/guide/execution-and-source-generation/
+        - /gregsex/guide/performance/
+    - label: Interactive
+      items:
+        - /gregsex/playground/

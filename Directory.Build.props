@@ -4,7 +4,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>
-    <VersionPrefix>0.1.0</VersionPrefix>
+    <VersionPrefix>0.8.0</VersionPrefix>
   </PropertyGroup>
   <!-- Every assembly is strong-named with the repository key, so .NET Framework hosts that load strong-named
        consumers (TextMateSharp) can load GregsEx, and the friend assemblies below can see its internals. The key pair

@@ -1,0 +1,5 @@
+@* Transparent textarea over Tint-highlighted regex HTML; playground.js keeps scroll synchronized. *@
+<div class="editor pattern-editor" @ref="_root">
+    <div class="editor-output" aria-hidden="true">@((MarkupString)_html)</div>
+    <textarea class="editor-input code" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off" aria-label="@Label" placeholder="Enter a regular expression..." value="@_value" @oninput="OnInputAsync"></textarea>
+</div>
