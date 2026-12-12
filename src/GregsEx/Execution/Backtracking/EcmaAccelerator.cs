@@ -822,11 +822,16 @@ internal sealed class EcmaAccelerator
     internal readonly char EndTerminalChar;
     internal readonly string? RequiredLiteral;
     internal readonly int RequiredLiteralMinOffset;
-    internal readonly string? PrefixLiteral;
+    internal readonly bool RequiredLiteralHasFixedOffset;
+    // A literal hit admits a start at hit - offset, or a range of starts when the
+    // literal immediately follows one bounded run of FirstSet.
+    internal readonly string? CandidateLiteral;
+    internal readonly int CandidateLiteralOffset;
+    internal readonly int CandidateSetMaximum;
     internal readonly EcmaFastSet? FirstSet;
     internal readonly bool StartAnchoredNonMultiline;
     // A superset of the characters that can start a match whose first atom is case-insensitive, or that begins with
-    // nullable atoms, which neither PrefixLiteral nor FirstSet covers: without it /ZZQ/i over 64 KiB started the VM
+    // nullable atoms, which neither CandidateLiteral nor FirstSet covers: without it /ZZQ/i over 64 KiB started the VM
     // at every position.
     internal readonly SearchValues<char>? FirstChars;
     // FirstChars leaves out what a non-multiline ^ branch could start with, so the input's start is always a candidate.
@@ -1045,11 +1050,33 @@ internal sealed class EcmaAccelerator
         if (TryExtractPrefixInfo(nodes, root, out var startNonMl, out var prefixLit, out var firstSet))
         {
             StartAnchoredNonMultiline = startNonMl;
-            PrefixLiteral = prefixLit;
+            CandidateLiteral = prefixLit;
             FirstSet = firstSet;
         }
 
-        if (!StartAnchoredNonMultiline && PrefixLiteral is null && FirstSet is null)
+        if (TryExtractRequiredLiteral(nodes, root, minLengths, hasAmbiguousRepeat,
+            out var reqLit, out var reqMinOffset, out var fixedOffset, out var setMaximum))
+        {
+            RequiredLiteral = reqLit;
+            RequiredLiteralMinOffset = reqMinOffset;
+            RequiredLiteralHasFixedOffset = fixedOffset;
+            // A lookahead can extend the literal at offset zero. Otherwise keep an existing prefix.
+            // A single delimiter outside the class also separates consecutive runs.
+            if ((fixedOffset || setMaximum > 0) && !StartAnchoredNonMultiline &&
+                (CandidateLiteral is null || reqMinOffset == 0) &&
+                (reqLit!.Length >= 2 || (setMaximum > 0 && !FirstSet!.MatchesSingleChar(reqLit[0]))))
+            {
+                CandidateLiteral = reqLit;
+                CandidateLiteralOffset = reqMinOffset;
+                CandidateSetMaximum = setMaximum;
+            }
+        }
+        else if (!StartAnchoredNonMultiline)
+        {
+            RequiredUnits = EcmaUnitFilters.BuildRequired(program, nodes, root, caseTables, FastSets);
+        }
+
+        if (!StartAnchoredNonMultiline && CandidateLiteral is null && FirstSet is null)
         {
             FirstStrings = TryBuildFirstStrings(nodes, root);
             FirstChars = TryBuildFirstChars(nodes, root, caseTables);
@@ -1057,16 +1084,6 @@ internal sealed class EcmaAccelerator
             {
                 FirstUnits = EcmaUnitFilters.BuildFirst(program, nodes, root, caseTables, FastSets, out FirstUnitsExcept, out FirstUnitsTryStart);
             }
-        }
-
-        if (TryExtractRequiredLiteral(nodes, root, minLengths, hasAmbiguousRepeat, out var reqLit, out var reqMinOffset))
-        {
-            RequiredLiteral = reqLit;
-            RequiredLiteralMinOffset = reqMinOffset;
-        }
-        else if (!StartAnchoredNonMultiline)
-        {
-            RequiredUnits = EcmaUnitFilters.BuildRequired(program, nodes, root, caseTables, FastSets);
         }
 
         _positionEligible = EcmaPositionMatcher.MayApply(program, nodes);
@@ -2922,23 +2939,45 @@ internal sealed class EcmaAccelerator
     private bool TryExtractRequiredLiteral(
         ReadOnlySpan<EcmaNode> nodes, int root,
         ReadOnlySpan<int> minLengths, ReadOnlySpan<bool> hasAmbiguousRepeat,
-        out string? reqLit, out int reqMinOffset)
+        out string? reqLit, out int reqMinOffset, out bool fixedOffset, out int setMaximum)
     {
+        var sb = new ValueStringBuilder();
+        try
+        {
+            return FindRequiredLiteral(nodes, root, minLengths, hasAmbiguousRepeat, ref sb,
+                out reqLit, out reqMinOffset, out fixedOffset, out setMaximum);
+        }
+        finally
+        {
+            sb.Dispose();
+        }
+    }
+
+    private bool FindRequiredLiteral(
+        ReadOnlySpan<EcmaNode> nodes, int root, ReadOnlySpan<int> minLengths, ReadOnlySpan<bool> hasAmbiguousRepeat,
+        ref ValueStringBuilder sb, out string? reqLit, out int reqMinOffset, out bool fixedOffset, out int setMaximum)
+    {
+        fixedOffset = false;
+        setMaximum = 0;
         reqLit = null;
         reqMinOffset = 0;
 
         var items = new List<int>();
         FlattenSequence(nodes, root, items);
-        if (items.Count < 2)
+        if (items.Count < 2 && nodes[root].Kind != EcmaNodeKind.Lookahead)
         {
             return false;
         }
 
         var minOffset = 0;
-        using var sb = new ValueStringBuilder();
-        string? best = null;
-        var bestOffset = 0;
-        var curOffset = 0;
+        // Keep the runs in one buffer and materialize only the winner. Copying each longer
+        // prefix into a string made compilation quadratic in the length of a literal run.
+        var bestStart = 0;
+        var bestLength = 0;
+        var runStart = 0;
+        var runOffset = 0;
+        var runSetMaximum = 0;
+        var exact = !_program.Profile.IsUnicodeAware;
 
         for (var i = 0; i < items.Count; i++)
         {
@@ -2955,34 +2994,63 @@ internal sealed class EcmaAccelerator
             }
 
             var n = nodes[cur];
-            if (n.Kind == EcmaNodeKind.Literal && (n.EffectiveFlags & EcmaScriptFlags.IgnoreCase) == 0)
+            var literal = n.Kind == EcmaNodeKind.Literal && (n.EffectiveFlags & EcmaScriptFlags.IgnoreCase) == 0;
+            if (literal)
             {
-                if (sb.Length == 0)
-                {
-                    curOffset = minOffset;
-                }
-
                 sb.AppendScalar(n.Value);
-                if (sb.Length > (best?.Length ?? 0))
-                {
-                    best = sb.ToString();
-                    bestOffset = curOffset;
-                }
             }
-            else
+
+            // /abc(?=def)/ requires abcdef, but the next consuming atom still starts at d.
+            // CollectPureLiteral can append a partial run on failure. Only select a complete
+            // literal body, and always end the run at an assertion.
+            var asserted = (exact || runSetMaximum > 0) && n.Kind == EcmaNodeKind.Lookahead &&
+                CollectPureLiteral(nodes, n.X, ref sb);
+            if ((literal || asserted) && sb.Length - runStart > bestLength)
             {
-                sb.Clear();
+                bestStart = runStart;
+                bestLength = sb.Length - runStart;
+                reqMinOffset = runOffset;
+                fixedOffset = exact;
+                setMaximum = runSetMaximum;
             }
+
             minOffset = SaturatingAdd(minOffset, minLengths[id]);
+            if (!literal)
+            {
+                // TryExtractPrefixInfo admits only a mandatory set with an exact bitmap here.
+                // Bound the walk back per hit, even on dense overlapping literals. Any intervening
+                // atom breaks the adjacency proof for the next run.
+                const int MaxReverseUnits = 32;
+                runSetMaximum = i == 0 && exact && FirstSet is not null ? n.Kind switch
+                {
+                    EcmaNodeKind.Set => 1,
+                    EcmaNodeKind.Repeat when n.Max is > 0 and <= MaxReverseUnits => n.Max,
+                    _ => 0
+                } : 0;
+
+                // In legacy mode a set or literal consumes one UTF-16 unit. Assertions consume
+                // none. Decline variable repeats, compound bodies and all Unicode-aware prefixes.
+                exact &= n.Kind switch
+                {
+                    EcmaNodeKind.Set or EcmaNodeKind.Literal or EcmaNodeKind.Empty or
+                    EcmaNodeKind.Start or EcmaNodeKind.End or EcmaNodeKind.WordBoundary or
+                    EcmaNodeKind.NotWordBoundary or EcmaNodeKind.Lookahead or EcmaNodeKind.NegativeLookahead or
+                    EcmaNodeKind.Lookbehind or EcmaNodeKind.NegativeLookbehind => true,
+                    EcmaNodeKind.Repeat => n.Min == n.Max && nodes[n.X].Kind is EcmaNodeKind.Set or EcmaNodeKind.Literal,
+                    _ => false
+                };
+                runStart = sb.Length;
+                runOffset = minOffset;
+            }
         }
 
-        if (best is not null && IsUnicodeSafeLiteral(best))
+        if (bestLength == 0)
         {
-            reqLit = best;
-            reqMinOffset = bestOffset;
-            return true;
+            return false;
         }
-        return false;
+
+        reqLit = sb.AsSpan().Slice(bestStart, bestLength).ToString();
+        return IsUnicodeSafeLiteral(reqLit);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
