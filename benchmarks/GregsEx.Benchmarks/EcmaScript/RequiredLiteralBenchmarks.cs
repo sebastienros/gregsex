@@ -10,14 +10,20 @@ public class RequiredLiteralBenchmarks
     private readonly RegexCapture[] _groups = new RegexCapture[2];
     private string _subject = null!;
 
-    [Params("short", "sparse", "dense", "miss", "false-hit", "sticky-miss", "prefix", "bad-class")]
+    [Params("short", "sparse", "dense", "miss", "false-hit", "sticky-miss", "prefix", "bad-class",
+        "bad-middle", "bounded", "bounded-bad", "bounded-short")]
     public string Shape { get; set; } = "";
 
     [GlobalSetup]
     public void Setup()
     {
         var flags = Shape == "sticky-miss" ? EcmaScriptFlags.Sticky : EcmaScriptFlags.None;
-        var pattern = Shape == "prefix" ? "(a)bcneedle(?=!)" : "([a-y]{3})needle(?=!)";
+        var pattern = Shape switch
+        {
+            "prefix" => "(a)bcneedle(?=!)",
+            "bounded" or "bounded-bad" or "bounded-short" => "([a-y]{1,3})needle(?=!)",
+            _ => "([a-y]{3})needle(?=!)"
+        };
         if (!EcmaScriptMatcher.TryParse(pattern, new EcmaScriptProfile(flags),
             out var matcher, out var diagnostic))
         {
@@ -27,7 +33,10 @@ public class RequiredLiteralBenchmarks
         _matcher = matcher!;
         _subject = Shape switch
         {
-            "short" => "abcneedle!",
+            "short" or "bounded-short" => "abcneedle!",
+            "bounded" => new string('a', 2048) + "abcneedle!",
+            "bounded-bad" => string.Concat(Enumerable.Repeat("zzzneedle!", 200)) + "abcneedle!",
+            "bad-middle" => string.Concat(Enumerable.Repeat("azcneedle!", 820)) + "abcneedle!",
             "sparse" => "abcneedle?" + new string('a', 8192) + "abcneedle!",
             "dense" or "prefix" => string.Concat(Enumerable.Repeat("abcneedle?", 820)) + "abcneedle!",
             "bad-class" => string.Concat(Enumerable.Repeat("zzzneedle!", 820)) + "abcneedle!",
