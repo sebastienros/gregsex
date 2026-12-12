@@ -10,13 +10,15 @@ public class RequiredLiteralBenchmarks
     private readonly RegexCapture[] _groups = new RegexCapture[2];
     private string _subject = null!;
 
-    [Params("short", "sparse", "dense", "miss", "false-hit")]
+    [Params("short", "sparse", "dense", "miss", "false-hit", "sticky-miss", "prefix", "bad-class")]
     public string Shape { get; set; } = "";
 
     [GlobalSetup]
     public void Setup()
     {
-        if (!EcmaScriptMatcher.TryParse("([a-y]{3})needle(?=!)", new EcmaScriptProfile(EcmaScriptFlags.None),
+        var flags = Shape == "sticky-miss" ? EcmaScriptFlags.Sticky : EcmaScriptFlags.None;
+        var pattern = Shape == "prefix" ? "(a)bcneedle(?=!)" : "([a-y]{3})needle(?=!)";
+        if (!EcmaScriptMatcher.TryParse(pattern, new EcmaScriptProfile(flags),
             out var matcher, out var diagnostic))
         {
             throw new InvalidOperationException(diagnostic.ToString());
@@ -27,14 +29,16 @@ public class RequiredLiteralBenchmarks
         {
             "short" => "abcneedle!",
             "sparse" => "abcneedle?" + new string('a', 8192) + "abcneedle!",
-            "dense" => string.Concat(Enumerable.Repeat("abcneedle?", 820)) + "abcneedle!",
+            "dense" or "prefix" => string.Concat(Enumerable.Repeat("abcneedle?", 820)) + "abcneedle!",
+            "bad-class" => string.Concat(Enumerable.Repeat("zzzneedle!", 820)) + "abcneedle!",
+            "sticky-miss" => new string('a', 65536),
             "miss" => new string('a', 8192),
             "false-hit" => "abcneedle?" + new string('a', 8192),
             _ => throw new InvalidOperationException()
         };
-        var expected = Shape is "miss" or "false-hit" ? -1 : _subject.Length - 10;
+        var expected = Shape is "miss" or "false-hit" or "sticky-miss" ? -1 : _subject.Length - 10;
         if (Exec() != expected || (expected >= 0 &&
-            (_groups[0] != new RegexCapture(true, expected, 9) || _groups[1] != new RegexCapture(true, expected, 3))))
+            (_groups[0] != new RegexCapture(true, expected, 9) || _groups[1] != new RegexCapture(true, expected, Shape == "prefix" ? 1 : 3))))
         {
             throw new InvalidOperationException(Shape);
         }
