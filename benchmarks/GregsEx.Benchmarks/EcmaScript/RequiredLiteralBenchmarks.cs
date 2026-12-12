@@ -31,6 +31,7 @@ public class RequiredLiteralBenchmarks
         }
 
         _matcher = matcher!;
+        var reserved = _matcher.ReservedBytes;
         _subject = Shape switch
         {
             "short" or "bounded-short" => "abcneedle!",
@@ -46,11 +47,13 @@ public class RequiredLiteralBenchmarks
             _ => throw new InvalidOperationException()
         };
         var expected = Shape is "miss" or "false-hit" or "sticky-miss" ? -1 : _subject.Length - 10;
-        if (Exec() != expected || (expected >= 0 &&
+        if (Exec() != expected || _matcher.ReservedBytes != reserved || (expected >= 0 &&
             (_groups[0] != new RegexCapture(true, expected, 9) || _groups[1] != new RegexCapture(true, expected, Shape == "prefix" ? 1 : 3))))
         {
             throw new InvalidOperationException(Shape);
         }
+
+        Console.WriteLine($"ECMA-PREP {Shape} reserved={reserved}");
     }
 
     [Benchmark]
@@ -71,17 +74,31 @@ public class RequiredLiteralBenchmarks
 [ShortRunJob]
 public class RequiredLiteralBenchmarksCompile
 {
+    private const string BoundedPattern = "([a-y]{1,3})needle(?=!)";
     private readonly string _pattern = "([a-y]{3})" + new string('n', 256) + "(?=!)";
     private readonly EcmaScriptProfile _profile = new(EcmaScriptFlags.None);
 
-    [Benchmark]
-    public void Compile()
+    [GlobalSetup]
+    public void Setup()
     {
-        if (!EcmaScriptMatcher.TryParse(_pattern, _profile, out var matcher, out var diagnostic))
+        using var bounded = Parse(BoundedPattern);
+        using var longLiteral = Parse(_pattern);
+        Console.WriteLine($"ECMA-COMPILE reserved: bounded={bounded.ReservedBytes} long={longLiteral.ReservedBytes}");
+    }
+
+    [Benchmark]
+    public void Compile() => Parse(_pattern).Dispose();
+
+    [Benchmark]
+    public void CompileBounded() => Parse(BoundedPattern).Dispose();
+
+    private EcmaScriptMatcher Parse(string pattern)
+    {
+        if (!EcmaScriptMatcher.TryParse(pattern, _profile, out var matcher, out var diagnostic))
         {
             throw new InvalidOperationException(diagnostic.ToString());
         }
 
-        matcher!.Dispose();
+        return matcher!;
     }
 }
