@@ -1061,8 +1061,10 @@ internal sealed class EcmaAccelerator
             RequiredLiteralMinOffset = reqMinOffset;
             RequiredLiteralHasFixedOffset = fixedOffset;
             // A lookahead can extend the literal at offset zero. Otherwise keep an existing prefix.
+            // A single delimiter outside the class also separates consecutive runs.
             if ((fixedOffset || setMaximum > 0) && !StartAnchoredNonMultiline &&
-                (CandidateLiteral is null || reqMinOffset == 0) && reqLit!.Length >= 2)
+                (CandidateLiteral is null || reqMinOffset == 0) &&
+                (reqLit!.Length >= 2 || (setMaximum > 0 && !FirstSet!.MatchesSingleChar(reqLit[0]))))
             {
                 CandidateLiteral = reqLit;
                 CandidateLiteralOffset = reqMinOffset;

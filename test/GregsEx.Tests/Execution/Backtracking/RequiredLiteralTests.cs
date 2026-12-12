@@ -5,6 +5,14 @@ namespace GregsEx.Tests.Execution.Backtracking;
 public sealed class RequiredLiteralTests
 {
     [Theory]
+    [InlineData("([a-z]{1,3}):(?=[0-9])", "z:::abc:1", 1, 4, 3, 4)]
+    [InlineData("([a-z]{2,3}):(?=[0-9])", "a:b::ab:1", 0, 5, 2, 3)]
+    [InlineData("([a-z]{2}):(?=[0-9])", "a:abc:1", 0, 3, 2, 3)]
+    [InlineData("([a-z]{1,3}?):(?=[0-9])", "abc:xabc:1", 0, 5, 3, 4)]
+    [InlineData("([a-z]{1,3})(?=:)", "abc:", 1, 1, 2, 2)]
+    [InlineData("([ab]{2,3})a(?=!)", "aaaa!", 0, 0, 3, 4)]
+    [InlineData("([^:]{1,3}):(?=!)", "::\U0001F438:!", 0, 2, 2, 3)]
+    [InlineData("((?i:[a-z]{1,3}))A(?=!)", "AAAA!", 0, 0, 3, 4)]
     [InlineData("([a-y]{2,3})aaa(?=a)", "zzaaaaaa", 0, 2, 2, 5)]
     [InlineData("([ab]{1,3})aa(?=a)", "aaaaaa", 0, 0, 3, 5)]
     [InlineData("([ab]{1,3}?)aa(?=a)", "aaaaaa", 0, 0, 1, 3)]
@@ -119,6 +127,43 @@ public sealed class RequiredLiteralTests
             Assert.Equal(RegexSearchStatus.Match, matcher.Exec(input, groups, out var match, options));
             Assert.Equal(new RegexMatchRange(start, 9), match);
             Assert.Equal(new RegexCapture(true, start, 3), groups[1]);
+        }
+    }
+
+    [Fact]
+    public void DelimiterScansChargeSkippedUnitsAndAllowReuse()
+    {
+        Assert.True(EcmaScriptMatcher.TryParse("([a-z]{1,3}):(?=[0-9])", new EcmaScriptProfile(EcmaScriptFlags.None),
+            out var matcher, out var diagnostic), diagnostic.ToString());
+        using (matcher)
+        {
+            var options = new RegexMatchOptions { Limits = new RegexMatchLimits(maxWork: 1024) };
+            foreach (var prefix in new[] { new string(':', 4096), new string('a', 4096) })
+            {
+                Assert.Equal(RegexSearchStatus.LimitExceeded, matcher!.Test(prefix + "abc:1", options));
+                Assert.Equal(RegexSearchStatus.NoMatch, matcher.Test(prefix));
+                Assert.Equal(RegexSearchStatus.Match, matcher.Test(prefix + "abc:1"));
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("([a-z]{1,3}):(?=[0-9])", "abc:1", 5)]
+    [InlineData("([a-z]{1,3})needle(?=!)", "abcneedle!", 10)]
+    [InlineData("([a-z]{1,3})(?=:)", "abc:", 4)]
+    public void StickyBoundedPrefixChecksOnlyLegalOffsets(string pattern, string hit, int end)
+    {
+        Assert.True(EcmaScriptMatcher.TryParse(pattern, new EcmaScriptProfile(EcmaScriptFlags.Sticky),
+            out var matcher, out var diagnostic), diagnostic.ToString());
+        using (matcher)
+        {
+            var options = new RegexMatchOptions { Limits = new RegexMatchLimits(maxWork: 1024) };
+            matcher!.LastIndex = 1;
+            Assert.Equal(RegexSearchStatus.NoMatch, matcher.Test(new string('a', 65536) + hit, options));
+            Assert.Equal(0, matcher.LastIndex);
+            matcher.LastIndex = 1;
+            Assert.Equal(RegexSearchStatus.Match, matcher.Test("!" + hit, options));
+            Assert.Equal(end, matcher.LastIndex);
         }
     }
 

@@ -336,11 +336,16 @@ internal sealed class EcmaExecutor : IEcmaExecutor
         {
             var offset = _accelerator.RequiredLiteralMinOffset;
             var singleStart = _accelerator.RequiredLiteralHasFixedOffset && (sticky || _accelerator.StartAnchoredNonMultiline);
-            if (offset > input.Length - startAt || (singleStart
+            var remaining = input.Length - startAt;
+            // A sticky bounded class can only put the literal at offsets min..max.
+            var window = sticky && _accelerator.CandidateSetMaximum > 0
+                ? (int)Math.Min(remaining, (long)_accelerator.CandidateSetMaximum + reqLit.Length)
+                : remaining;
+            if (offset > window || (singleStart
                 ? !input.Slice(startAt + offset).StartsWith(reqLit.AsSpan())
-                : input.Slice(startAt + offset).IndexOf(reqLit.AsSpan()) < 0))
+                : input.Slice(startAt + offset, window - offset).IndexOf(reqLit.AsSpan()) < 0))
             {
-                var work = singleStart ? Math.Min(reqLit.Length, input.Length - startAt) : input.Length - startAt;
+                var work = singleStart ? Math.Min(reqLit.Length, remaining) : window;
                 if (!EcmaAccelerator.TryChargeFast(ref state, startAt, input.Length, Math.Max(1, work)))
                 {
                     return Finish(FailureStatus(state), operation, groups);
@@ -633,6 +638,26 @@ internal sealed class EcmaExecutor : IEcmaExecutor
             if (hit - start >= minimum)
             {
                 return start;
+            }
+
+            // A single delimiter is disjoint from the class. No subsequent run
+            // can cross it, so skip dense separators with the existing set scan.
+            if (literal.Length == 1)
+            {
+                var tail = input.Slice(hit + 1);
+                var skip = set.FindFirst(tail, Program);
+                if (skip < 0)
+                {
+                    search = hit + 1;
+                    break;
+                }
+                if (skip > 0 && !state.TryCharge(skip, hit + 1))
+                {
+                    return CandidateFailure;
+                }
+
+                candidate = search = hit + 1 + skip;
+                continue;
             }
 
             // The next search begins one unit after this hit, retaining overlaps.
