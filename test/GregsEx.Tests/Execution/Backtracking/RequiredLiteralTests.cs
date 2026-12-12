@@ -5,6 +5,72 @@ namespace GregsEx.Tests.Execution.Backtracking;
 public sealed class RequiredLiteralTests
 {
     [Theory]
+    [InlineData("([a-y]{2,3})aaa(?=a)", "zzaaaaaa", 0, 2, 2, 5)]
+    [InlineData("([ab]{1,3})aa(?=a)", "aaaaaa", 0, 0, 3, 5)]
+    [InlineData("([ab]{1,3}?)aa(?=a)", "aaaaaa", 0, 0, 1, 3)]
+    [InlineData("([ab]{1,3})aa(?=a)", "aaaaaa", 2, 2, 1, 3)]
+    [InlineData("([a-y]{1,3})needle(?=!)", "zzzneedle!abcneedle!", 0, 10, 3, 9)]
+    [InlineData("([a-y]{2,3})needle(?=!)", "azcneedle!wxyneedle!", 0, 10, 3, 9)]
+    [InlineData("([a-y]{1,3})(?=needle)", "zzabcneedle", 0, 2, 3, 3)]
+    [InlineData("([a-y]{1,3})needle(?=!)", "abcneedle!", 1, 1, 2, 8)]
+    [InlineData("([a-y]{1,3})[0-9]needle(?=!)", "abc0needle!", 0, 0, 3, 10)]
+    [InlineData("([a-y]{1,3})xy(?=Z)Zneedle", "abcxyZneedle", 0, 0, 3, 12)]
+    [InlineData("([a-y]{0,3})needle(?=!)", "zneedle!", 0, 1, 0, 6)]
+    [InlineData("((?i:[a-c]{1,3}))needle(?=!)", "ABcneedle!", 0, 0, 3, 9)]
+    [InlineData("([^z]{1,3})needle(?=!)", "z\u0100\U0001F438needle!", 0, 1, 3, 9)]
+    public void ClassPrefixKeepsLeftmostStartAndMatcherPriority(string pattern, string input, int start,
+        int index, int captureLength, int length)
+    {
+        Assert.True(EcmaScriptMatcher.TryParse(pattern, new EcmaScriptProfile(EcmaScriptFlags.Global),
+            out var matcher, out var diagnostic), diagnostic.ToString());
+        using (matcher)
+        {
+            matcher!.LastIndex = start;
+            var groups = new RegexCapture[2];
+            Assert.Equal(RegexSearchStatus.Match, matcher.Exec(input, groups, out var match));
+            Assert.Equal(new RegexMatchRange(index, length), match);
+            Assert.Equal(new RegexCapture(true, index, captureLength), groups[1]);
+            Assert.Equal(index + length, matcher.LastIndex);
+        }
+    }
+
+    [Theory]
+    [InlineData(32)]
+    [InlineData(33)]
+    public void ClassPrefixBoundAndFallbackPreserveTheEntireCapture(int maximum)
+    {
+        var pattern = "([a-y]{1," + maximum + "})needle(?=!)";
+        Assert.True(EcmaScriptMatcher.TryParse(pattern, new EcmaScriptProfile(EcmaScriptFlags.None),
+            out var matcher, out var diagnostic), diagnostic.ToString());
+        using (matcher)
+        {
+            var groups = new RegexCapture[2];
+            Assert.Equal(RegexSearchStatus.Match, matcher!.Exec(new string('a', 40) + "needle!", groups, out _));
+            Assert.Equal(new RegexCapture(true, 40 - maximum, maximum), groups[1]);
+        }
+    }
+
+    [Theory]
+    [InlineData("([a-y]{3})needle(?=!)")]
+    [InlineData("([a-y]{2,3})needle(?=!)")]
+    public void RejectedClassPrefixesChargeWorkAndAllowReuse(string pattern)
+    {
+        Assert.True(EcmaScriptMatcher.TryParse(pattern, new EcmaScriptProfile(EcmaScriptFlags.None),
+            out var matcher, out var diagnostic), diagnostic.ToString());
+        using (matcher)
+        {
+            var input = string.Concat(Enumerable.Repeat("azcneedle!", 820));
+            var groups = new RegexCapture[2];
+            Assert.Equal(RegexSearchStatus.LimitExceeded, matcher!.Exec(input, groups, out _,
+                new RegexMatchOptions { Limits = new RegexMatchLimits(maxWork: 1024) }));
+            var options = new RegexMatchOptions { Limits = new RegexMatchLimits(maxWork: 20000) };
+            Assert.Equal(RegexSearchStatus.NoMatch, matcher.Exec(input, groups, out _, options));
+            Assert.Equal(RegexSearchStatus.Match, matcher.Exec(input + "abcneedle!", groups, out var match, options));
+            Assert.Equal(new RegexMatchRange(input.Length, 9), match);
+        }
+    }
+
+    [Theory]
     [InlineData("ab(?=cd)", "abceabcd", 4, 2)]
     [InlineData("ab(?=cd)c", "abceabcd", 4, 3)]
     [InlineData("ab(?=cd)(?=c)cd", "abcd", 0, 4)]
