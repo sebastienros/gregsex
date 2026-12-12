@@ -4,9 +4,9 @@ Target: .NET 10. The net8.0 and netstandard2.0 assets share the code and results
 
 ## Contracts and accounting
 
-The normal execution mode is interpreted instructions/tables and must work under NativeAOT, trimming and disabled dynamic code. The same GregsEx assembly includes an optional dynamic compiler behind the annotated Compile() API; Auto may use it behind runtime feature guards. It may specialize the same validated plan when runtime capabilities permit it. Its result semantics, cancellation, limits and allocation guarantees are identical. Explicit unsupported-mode behavior and any automatic fallback must be documented; requesting compilation never authorizes dropping features. No source generator is required.
+Every execution mode runs interpreted instructions/tables and works under NativeAOT, trimming and disabled dynamic code: GregsEx generates no code at run time. Auto, the default, adds the semantic accelerators and interpreted kernels over the lowered plan; the optional source generator emits the same plan as C# at build time. Their result semantics, cancellation, limits and allocation guarantees are identical to the reference interpreter's. Any automatic fallback must be documented; no tier authorizes dropping features. No source generator is required.
 
-The selected compiler is FastExpressionCompiler.Internal.src, with bounded expression-tree lowering and direct strongly typed span delegates. Source inclusion removes the external compiler DLL; it does not remove tree construction, dynamic-code or metadata costs. Compilation allocations are allowed and measured; warmed matching still forbids input copies, boxing, DynamicInvoke and per-call closure/argument-array allocation. Keep unsupported-tree fallback under GregsEx control by disabling FEC's Expression.Compile fallback. Audit FEC's trimming restrictions before promotion as described in [the compilation specification](compilation.md).
+Kernel construction allocations are allowed and measured, and charged to the pattern's retained bytes; warmed matching forbids input copies, boxing, DynamicInvoke and per-call closure/argument-array allocation in the kernel interpreter as in every other tier. See [the compilation specification](compilation.md).
 
 Plans are immutable and shareable. Workspace is mutable and exclusive to one active operation. Callers may retain or pool prepared workspace; concurrent calls use distinct workspaces. Workspace admission determines the maximum input window, capture storage, VM frames and cache capacities before entering the strict search path. Reuse does not permit leaking state between patterns or invocations. Convenience APIs can own/rent workspace but must disclose their separate allocation behavior.
 
@@ -37,7 +37,7 @@ Benchmarks have stable case IDs and persisted patterns/flags/input hashes or see
 | Adversarial regular | Nested/repeated alternations, late near misses, large bounded repeats, cache churn, long no-match input | Scaling, memory ceiling, regular executor work, cache fallback |
 | Nonregular | Backreference/recursion/lookaround families enabled by the flavor; successful and late failing inputs | Bounded VM steps/depth/memory, timeout/cancellation and limit outcomes |
 | Lifecycle | Tiny/large patterns, Unicode expansion, plan reuse counts, workspace creation/growth, optional compilation | Compile latency/bytes, first use, break-even search count, retained memory |
-| Expression compiler | Bounded plan-to-tree construction, FEC compilation, first invocation/JIT, warmed char/byte kernels, unsupported trees | Separate phase and end-to-end latency/allocations, retained tree/delegate/native-code memory, break-even reuse count; equivalent Expression.Compile comparator only in benchmarks |
+| Kernel tier | Plan construction, interpreted-kernel construction, first invocation, warmed kernels against the reference interpreter and generated kernels, declined plans | Separate phase and end-to-end latency/allocations, retained kernel memory, one-shot convenience path |
 | Reuse/concurrency | Private warmed workspace; deliberate shared-plan concurrent searches with separate workspaces | Steady allocation, cache reuse, synchronization overhead, aggregate throughput |
 | Enumeration/output | Dense and sparse matches, empty-match progress, capture offsets/history capacities | Count and output-normalized time; allocation scope stated explicitly |
 
@@ -89,10 +89,9 @@ superiority.
 
 Use BCL interpreted/compiled/source-generated comparators on shared ECMAScript
 semantics. Missing comparators are
-gaps, not placeholders. FEC's upstream Expression.Compile comparisons do not
-establish GregsEx speedups: measure tree construction, delegate compilation,
-first invocation/JIT, warmed matching, retained memory, and break-even reuse
-separately. Auto selection must account for amortization.
+gaps, not placeholders. Measure plan and kernel construction, first invocation,
+warmed matching and retained memory separately. Auto selection must account for
+amortization.
 
 ## Acceptance IDs
 
@@ -112,5 +111,5 @@ separately. Auto selection must account for amortization.
 | PERF-012 | Versioned benchmark manifests/raw artifacts, semantic pairwise comparisons and host/environment metadata |
 | PERF-013 | Prepared bounded measurement sequences, recorded host conditions, cleanup, and preservation of completed results |
 | PERF-014 | Relative speed informational pending measured baseline; no universal fastest claim or unmeasured promotion |
-| PERF-015 | Annotated Compile() and guarded Auto using internal FEC source preserve outcomes/limits/allocation contract; bounded expression lowering, direct span delegates and disabled Expression.Compile fallback are verified; measure tree creation, delegate compilation, first use, warm execution, retained memory and break-even costs separately |
+| PERF-015 | Auto's interpreted kernels and generated kernels preserve outcomes/limits/allocation contract against the reference interpreter; bounded planning and direct span delegates are verified; measure plan and kernel construction, first use, warm execution and retained memory separately |
 | PERF-016 | Cold setup, native/retained memory and convenience/output allocation measured separately from warmed scope |

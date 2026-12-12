@@ -4,7 +4,6 @@
     <IsAotCompatible>true</IsAotCompatible>
     <IlcGenerateMapFile>true</IlcGenerateMapFile>
   </PropertyGroup>
-  <Import Project="../../src/GregsEx/buildTransitive/GregsEx.targets" />
   <Target Name="EnsureGeneratorBuilt" BeforeTargets="ResolveReferences;CoreCompile">
     <!-- Restore in its own evaluation (distinct global property) so Build sees the restored assets on a clean checkout. -->
     <MSBuild Projects="../../src/GregsEx.Generator/GregsEx.Generator.csproj"

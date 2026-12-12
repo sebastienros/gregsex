@@ -32,7 +32,7 @@ public class CompiledEcmaBenchmarks
 
     public static readonly string[] Engines =
     [
-        "gregsex-ecma", "gregsex-ecma-auto", "gregsex-ecma-compiled", "bcl-interpreted", "bcl-compiled",
+        "gregsex-ecma", "gregsex-ecma-auto", "gregsex-ecma-kernels", "bcl-interpreted", "bcl-compiled",
     ];
 
     [ParamsSource(nameof(Scenarios))]
@@ -95,9 +95,9 @@ public class CompiledEcmaBenchmarks
         var limits = new RegexMatchLimits(20_000_000_000L, 1L << 30);
         var profile = new EcmaScriptProfile(ignoreCase ? EcmaScriptFlags.IgnoreCase : EcmaScriptFlags.None);
         var parsed = RegexPattern.Parse(pattern, profile, new RegexCompileOptions(RegexInputKind.Utf16, mode, defaultMatchLimits: limits));
-        if (engine == "gregsex-ecma-compiled")
+        if (engine == "gregsex-ecma-kernels")
         {
-            parsed = parsed.Compile();
+            parsed = parsed.WithInterpretedKernels();
         }
 
         var ws = parsed.CreateWorkspace(new(parsed.CaptureCapacity, allowGrowth: true));

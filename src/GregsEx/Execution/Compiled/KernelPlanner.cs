@@ -1,5 +1,6 @@
 #nullable enable
 #if !GREGSEX_GENERATOR
+using GregsEx.Contracts;
 using GregsEx.Execution.Thompson;
 using GregsEx.Flavors.EcmaScript.Integration;
 using GregsEx.Flavors.Pcre2.Integration;
@@ -8,13 +9,17 @@ using GregsEx.Flavors.XmlIntegration;
 
 namespace GregsEx.Execution.Compiled;
 
-// One analysis entry point for every flavor. It applies the same eligibility and benefit rules as Compile() but allocates
-// no kernel memory and emits no code, so it is the shared front end of the build-time source generator.
+// One analysis entry point for every flavor. It applies the same eligibility and benefit rules as Auto's kernel tier but
+// builds no kernels, so it is the shared front end of the build-time source generator and of WithGeneratedKernels.
 internal static class KernelPlanner
 {
+    // From the pattern's flavor executor: planning never resolves (or plans twice for) Auto's interpreted kernels.
     internal static bool TryPlan(RegexPattern pattern, out CoreKernelPlan? plan, out string reason)
+        => TryPlan(pattern.InterpreterExecutor, out plan, out reason);
+
+    internal static bool TryPlan(IRegularExecutor executor, out CoreKernelPlan? plan, out string reason)
     {
-        switch (pattern.Executor)
+        switch (executor)
         {
             case ThompsonExecutor thompson:
                 return CompiledBackend.TryPlan(thompson, out plan, out reason);

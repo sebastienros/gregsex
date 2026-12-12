@@ -9,7 +9,7 @@ public sealed record LookaroundScenario(string Name, string Flavor, string Engin
 }
 
 /// <summary>
-/// Lookaround and \G patterns through the three execution tiers (interpreter, <c>Compile()</c>, <c>[GeneratedPattern]</c>) for
+/// Lookaround and \G patterns through the three execution tiers (interpreter, interpreted kernels, <c>[GeneratedPattern]</c>) for
 /// the ECMAScript and PCRE2 flavors. The TextMate shapes are C# grammar patterns (as Shiki's oniguruma-to-es converts them for
 /// ECMAScript, and as PCRE2 reads the Oniguruma source); the synthetic shapes isolate one lookaround form each. Every pattern is
 /// searched for every match per line the way a tokenizer drives lastIndex, over this repository's C# sources. Setup cross-checks
@@ -35,7 +35,7 @@ public partial class CompiledLookaroundBenchmarks
         ("sticky-token", @"\s*([a-zA-Z_]+|\d+|[^\sa-zA-Z_\d])", @"\G\s*([a-zA-Z_]+|\d+|[^\sa-zA-Z_\d])"),
     ];
 
-    public static readonly string[] Engines = ["interpreted", "compiled", "codegen"];
+    public static readonly string[] Engines = ["interpreted", "kernels", "codegen"];
 
     [ParamsSource(nameof(Scenarios))]
     public LookaroundScenario Scenario { get; set; } = null!;
@@ -72,8 +72,9 @@ public partial class CompiledLookaroundBenchmarks
         _sticky = Scenario.Name == "sticky-token";
         _workspace = pattern.CreateWorkspace(new RegexWorkspaceOptions(default, allowGrowth: true));
         _groups = new RegexCapture[pattern.GroupCount];
-        var expectedBackend = Scenario.Engine == "interpreted" ? RegexExecutionBackend.Interpreted : RegexExecutionBackend.Compiled;
-        if (pattern.ExecutionBackend != expectedBackend)
+        // Interpreted kernels generate no code and report Interpreted; only generated kernels report Compiled.
+        var expectedBackend = Scenario.Engine == "codegen" ? RegexExecutionBackend.Compiled : RegexExecutionBackend.Interpreted;
+        if (pattern.ExecutionBackend != expectedBackend || pattern.HasKernels != (Scenario.Engine != "interpreted"))
         {
             throw new InvalidOperationException($"{Scenario}: backend is {pattern.ExecutionBackend}.");
         }
@@ -133,7 +134,7 @@ public partial class CompiledLookaroundBenchmarks
             pattern = RegexPattern.Parse(pcre2!, new Pcre2Profile(), options);
         }
 
-        return engine == "compiled" ? pattern.Compile() : pattern;
+        return engine == "kernels" ? pattern.WithInterpretedKernels() : pattern;
     }
 }
 

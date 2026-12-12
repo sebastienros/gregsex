@@ -77,8 +77,8 @@ internal struct KernelNode
     internal KernelStartUnits? AlternateStart;
 }
 
-// Analysis half of compilation: validates eligibility and recovers structure. It emits no code, so it is
-// NativeAOT-safe and testable without a JIT; CoreKernelLowering turns the plan into a delegate.
+// The kernel plan: validates eligibility and recovers structure. It emits no code, so it is NativeAOT-safe;
+// CoreKernelInterpreter runs it (Auto's kernel tier) and the source generator's KernelEmitter writes it as C#.
 internal sealed class CoreKernelPlan
 {
     internal const int MaxFirstSet = 512;

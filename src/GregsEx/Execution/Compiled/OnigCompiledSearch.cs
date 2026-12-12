@@ -1,5 +1,4 @@
 #nullable enable
-using System.Diagnostics.CodeAnalysis;
 using GregsEx.Contracts.Acceleration;
 
 namespace GregsEx.Execution.Compiled;
@@ -13,43 +12,19 @@ internal static class OnigCompiledSearch
     private const long StepsPerUnit = 32;
     private const long StepsBase = 16384;
 
-    [RequiresDynamicCode(CompilationContract.RequiresDynamicCodeMessage)]
-    [RequiresUnreferencedCode(CompilationContract.RequiresUnreferencedCodeMessage)]
-    internal static bool TryCompile(OnigurumaPattern pattern, out CoreKernel? plain, out CoreKernel? capture,
-        out CompiledKernelBudget.Lease? lease, out string reason)
+    // Interpreted kernels for the pattern's plan, within its plan-memory limit; false (with the planner's reason) when the
+    // pattern is not lowered. No code is generated.
+    internal static bool TryCreateKernels(OnigurumaPattern pattern, out CoreKernel? plain, out CoreKernel? capture, out string reason)
     {
         plain = capture = null;
-        lease = null;
         if (!OnigKernelPlan.TryPlan(pattern.Source, pattern.Profile, pattern.CompileOptions.Limits, LoweringLimits.Default,
                 out var plan, out reason, out _) || plan is null)
         {
             return false;
         }
 
-        var estimate = (long)plan.Nodes.Length * 160 * 2;
-        if (estimate > pattern.CompileOptions.Limits.MaxPlanBytes)
-        {
-            reason = "The compiled kernel exceeds the pattern plan memory limit.";
-            return false;
-        }
-
-        if (!CompiledKernelBudget.TryReserve(estimate, out lease))
-        {
-            reason = "The process-wide runtime-compiled kernel budget is exhausted.";
-            return false;
-        }
-
-        plain = CoreKernelLowering.Compile(plan, trackCaptures: false);
-        capture = plan.GroupCount == 1 ? plain : CoreKernelLowering.Compile(plan, trackCaptures: true);
-        if (plain is null || capture is null)
-        {
-            lease.Dispose();
-            lease = null;
-            reason = "The fast expression compiler declined the lowered program.";
-            return false;
-        }
-
-        return true;
+        var limit = Math.Min(pattern.CompileOptions.Limits.MaxPlanBytes, pattern.CompileOptions.Limits.MaxCompileMemoryBytes);
+        return InterpretedKernels.TryCreate(plan, limit, out plain, out capture, out _, out reason);
     }
 
     // Runs the kernel when it applies; false sends the search to the interpreter. captures holds 2 ints per group; only

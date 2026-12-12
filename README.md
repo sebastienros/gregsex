@@ -38,9 +38,9 @@ dotnet add package GregsEx --prerelease
 - **Use each flavor's host operations:** ECMAScript `LastIndex`, replacement
   and splitting; XML membership and F&O functions; POSIX `RegExec`; PCRE2
   partial matches, callouts, iteration, and substitution.
-- **Control execution strategy:** interpretation, automatic acceleration,
-  optional runtime compilation, and optional source-generated kernels.
-- **Deploy with NativeAOT and trimming:** Interpreted and source generated modes based one your needs.
+- **Control execution strategy:** `Auto` (the default: semantic accelerators and
+  interpreted kernels), the reference interpreter, and optional source-generated kernels.
+- **Deploy with NativeAOT and trimming:** every mode; GregsEx generates no code at run time.
 - **Use reproducible character rules:** select Unicode 16.0 or 17.0 in
   ECMAScript and XML profiles. Defaults remain pinned to 16.0; PCRE2 10.46
   retains its own Unicode 16.0 compatibility data, independent of host tables.
@@ -349,43 +349,27 @@ whole-subject validation or ordinary match ranges require the typed API.
 
 ## Execution modes and source generation
 
-The default is `RegexExecutionMode.Interpreted`. Opt into `Auto` to let GregsEx
-choose semantic accelerators and, on an eligible untrimmed JIT runtime, compiled
-UTF-16 kernels:
+The default is `RegexExecutionMode.Auto`: GregsEx chooses semantic accelerators
+and, for UTF-16 patterns its kernel planner lowers, interpreted kernels over the
+lowered plan. No code is generated at run time, so Auto behaves the same on JIT,
+NativeAOT, trimmed applications and .NET Framework:
 
 ```csharp
 using GregsEx;
 
-var pattern = RegexPattern.Parse(
-    "((a)|b)+c",
-    RegexProfiles.EcmaScript,
-    new RegexCompileOptions(executionMode: RegexExecutionMode.Auto));
+var pattern = RegexPattern.Parse("((a)|b)+c", RegexProfiles.EcmaScript);
 
-Console.WriteLine(pattern.ExecutionBackend);
+Console.WriteLine(pattern.ExecutionBackend); // Interpreted
 Console.WriteLine(pattern.IsMatch("ababc")); // True
 ```
 
-`ExecutionBackend` reports the selected backend; accelerated interpretation
-still reports `Interpreted`. Under trimming or NativeAOT, package build targets
-disable automatic runtime compilation, leaving compatible accelerators and
-interpretation available.
-
-For explicit runtime compilation on a supported JIT deployment:
-
-```csharp
-using GregsEx;
-
-var interpreted = RegexPattern.Parse("((a)|b)+c", RegexProfiles.RegularCoreUnicodeScalars);
-var compiled = interpreted.Compile();
-
-Console.WriteLine(compiled.IsMatch("ababc")); // True
-```
-
-`Compile()` returns an immutable pattern without mutating the original. It uses
-an internal expression-tree compiler and carries `RequiresDynamicCode` and
-`RequiresUnreferencedCode`. It throws when dynamic code is unavailable or the
-pattern is ineligible, including POSIX, non-UTF-16 plans, and shapes already
-served by a faster specialized path. It is not the API to use under NativeAOT.
+`ExecutionBackend` reports `Compiled` only for source-generated kernels; Auto's
+interpreted kernels, like every other run-time tier, report `Interpreted`.
+Kernels are planned on a pattern's first search through a reusable workspace,
+not at parse, and run there with their backtrack stack; one-shot conveniences
+such as `pattern.IsMatch(...)` use the interpreter alone and never plan.
+`RegexExecutionMode.Interpreted` selects the reference interpreter without
+accelerators, which is the differential oracle.
 
 For fixed patterns, the package includes an **optional** source generator:
 
@@ -461,8 +445,8 @@ Check formatting with
 
 ## License and artwork
 
-[MIT](LICENSE). Bundled Unicode data, PCRE2-derived data, and the internal
-FastExpressionCompiler source have additional notices in
+[MIT](LICENSE). Bundled Unicode data, PCRE2-derived data, and Oniguruma-derived
+tables have additional notices in
 [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt) and the package's `licenses/`
 directory.
 
@@ -486,8 +470,12 @@ Execution tiers are explicit, not inferred from `Auto`:
 | Tier | GregsEx | BCL (`System.Text.RegularExpressions`) |
 | --- | --- | --- |
 | Interpreted | `RegexExecutionMode.Interpreted` | `RegexOptions.None` |
-| Runtime-compiled | Explicit `RegexPattern.Compile()` | `RegexOptions.Compiled` |
 | Source-generated | `[GeneratedPattern]` | `[GeneratedRegex]` |
+
+These tables predate the replacement of runtime compilation (`Compile()`) by
+Auto's interpreted kernels, so they have no column for that tier. Its first
+measurements, on JIT and NativeAOT, are in
+[the kernel interpreter note](docs/research/kernel-interpreter.md).
 
 Setup verifies the actual GregsEx backend, matching results, capture offsets,
 and stable prepared storage. Parsing, code generation, workspace creation and
@@ -501,14 +489,14 @@ All profiles answer the same question on this input; their general semantics
 remain different. POSIX uses six ASCII bytes; the others use six UTF-16 units.
 XSD performs whole-value membership, so this table does not compare capture APIs.
 
-| Flavor | Interpreted (ns/op) | Runtime-compiled (ns/op) | Source-generated (ns/op) |
-| --- | ---: | ---: | ---: |
-| RegularCore | 750.08 | 58.85 | 57.95 |
-| ECMAScript | 259.97 | 64.06 | 62.18 |
-| XSD | 201.22 | 37.42 | 37.52 |
-| XPath | 410.36 | 38.62 | 38.69 |
-| POSIX ERE | 660.90 | N/A | N/A |
-| PCRE2 | 8,104.31* | 50.83 | 39.15 |
+| Flavor | Interpreted (ns/op) | Source-generated (ns/op) |
+| --- | ---: | ---: |
+| RegularCore | 750.08 | 57.95 |
+| ECMAScript | 259.97 | 62.18 |
+| XSD | 201.22 | 37.52 |
+| XPath | 410.36 | 38.69 |
+| POSIX ERE | 660.90 | N/A |
+| PCRE2 | 8,104.31* | 39.15 |
 
 `N/A` means the execution tier is unsupported, not a fallback measurement.
 Source-generated rows above use compiled generated kernels, not interpreted
@@ -532,13 +520,10 @@ XSD is excluded from capture measurements because its groups are non-capturing.
 | Workload | Tier | ECMAScript (ns/op) | ECMAScript (B/op) | BCL (ns/op) | BCL (B/op) |
 | --- | --- | ---: | ---: | ---: | ---: |
 | Short `IsMatch` | Interpreted | 259.97 | 0 | 210.07 | 0 |
-| Short `IsMatch` | Runtime-compiled | 64.06 | 0 | 58.13 | 0 |
 | Short `IsMatch` | Source-generated | 62.18 | 0 | 39.11 | 0 |
 | Long `IsMatch` | Interpreted | 6,239.03 | 0 | 5,311.35 | 0 |
-| Long `IsMatch` | Runtime-compiled | 298.85 | 0 | 1,858.44 | 0 |
 | Long `IsMatch` | Source-generated | 264.64 | 0 | 1,723.00 | 0 |
 | Short captures | Interpreted | 341.79 | 0 | 279.66 | 768 |
-| Short captures | Runtime-compiled | 100.75 | 0 | 133.96 | 768 |
 | Short captures | Source-generated | 92.58 | 0 | 131.09 | 768 |
 
 Allocation values come from MemoryDiagnoser's raw byte/operation totals, not

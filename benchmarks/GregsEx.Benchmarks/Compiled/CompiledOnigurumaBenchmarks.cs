@@ -11,7 +11,7 @@ public sealed record OnigurumaScenario(string Name, string Engine)
 }
 
 /// <summary>
-/// Oniguruma flavor through the three execution tiers (interpreter, <c>Compile()</c>, <c>[GeneratedPattern]</c>): TextMate C#
+/// Oniguruma flavor through the three execution tiers (interpreter, interpreted kernels, <c>[GeneratedPattern]</c>): TextMate C#
 /// grammar patterns searched for every match per line the way a tokenizer drives lastIndex over this repository's C# sources,
 /// and a whole-grammar <see cref="OnigurumaScanner"/> (every pattern of the shellscript grammar from the Oniguruma corpus) driven
 /// over the corpus's sample lines. Setup cross-checks every engine's checksum against the interpreter.
@@ -35,11 +35,13 @@ public partial class CompiledOnigurumaBenchmarks
         ("shell-alias", @"[\t ]*+(alias)[\t ]*+((?:((?<!\w)-\w+)\b[\t ]*+)*)[\t ]*+((?<!\w)[-0-9A-Z_a-z]+(?!\w))(?:(\[)((?:(?:\$?(?<!\w)[-0-9A-Z_a-z]+(?!\w)|@)|\*)|(-?\d+))(]))?(?:(?:(=)|(\+=))|(-=))"),
     ];
 
-    public static readonly string[] Engines = ["interpreted", "compiled", "codegen"];
+    public static readonly string[] Engines = ["interpreted", "kernels", "codegen"];
 
     // The corpus holds grammar patterns beyond the default compile limits (TextMateSharp's adapter raises them the same way).
     private static readonly OnigurumaCompileOptions CorpusOptions = new(new RegexCompileLimits(maxPatternUnits: 1 << 20,
-        maxNestingDepth: 4096, maxCaptureGroups: 32767));
+        maxNestingDepth: 4096, maxCaptureGroups: 32767), executionMode: RegexExecutionMode.Interpreted);
+    // Auto is the default; the "interpreted" engine names the reference matcher, and "kernels" adds the kernel tier to it.
+    private static readonly OnigurumaCompileOptions Interpreted = new(executionMode: RegexExecutionMode.Interpreted);
 
     [ParamsSource(nameof(Scenarios))]
     public OnigurumaScenario Scenario { get; set; } = null!;
@@ -54,7 +56,7 @@ public partial class CompiledOnigurumaBenchmarks
             }
         }
 
-        foreach (var engine in new[] { "interpreted", "compiled" })
+        foreach (var engine in new[] { "interpreted", "kernels" })
         {
             yield return new OnigurumaScenario("scanner-shellscript", engine);
         }
@@ -80,8 +82,9 @@ public partial class CompiledOnigurumaBenchmarks
         _sticky = Scenario.Name == "sticky-token";
         _workspace = pattern.CreateWorkspace();
         _groups = new RegexCapture[pattern.GroupCount];
-        var expectedBackend = Scenario.Engine == "interpreted" ? RegexExecutionBackend.Interpreted : RegexExecutionBackend.Compiled;
-        if (pattern.ExecutionBackend != expectedBackend)
+        // Interpreted kernels generate no code and report Interpreted; only generated kernels report Compiled.
+        var expectedBackend = Scenario.Engine == "codegen" ? RegexExecutionBackend.Compiled : RegexExecutionBackend.Interpreted;
+        if (pattern.ExecutionBackend != expectedBackend || pattern.HasKernels != (Scenario.Engine != "interpreted"))
         {
             throw new InvalidOperationException($"{Scenario}: backend is {pattern.ExecutionBackend}.");
         }
@@ -101,14 +104,14 @@ public partial class CompiledOnigurumaBenchmarks
         // The corpus also records patterns native Oniguruma rejects; the scanner takes the valid ones.
         patterns = patterns.Where(p => OnigurumaPattern.TryParse(p, RegexProfiles.OnigurumaTextMate, out _, out _, CorpusOptions)).ToList();
         var parsed = patterns.Select(p => OnigurumaPattern.Parse(p, RegexProfiles.OnigurumaTextMate, CorpusOptions)).ToList();
-        if (Scenario.Engine == "compiled")
+        if (Scenario.Engine == "kernels")
         {
             var compiled = 0;
             for (var i = 0; i < parsed.Count; i++)
             {
                 try
                 {
-                    parsed[i] = parsed[i].Compile();
+                    parsed[i] = parsed[i].WithInterpretedKernels();
                     compiled++;
                 }
                 catch (NotSupportedException)
@@ -116,7 +119,7 @@ public partial class CompiledOnigurumaBenchmarks
                 }
             }
 
-            Console.WriteLine($"scanner-shellscript: {compiled}/{parsed.Count} patterns compiled.");
+            Console.WriteLine($"scanner-shellscript: {compiled}/{parsed.Count} patterns have kernels.");
         }
 
         _scanner = new OnigurumaScanner(parsed);
@@ -176,8 +179,8 @@ public partial class CompiledOnigurumaBenchmarks
             return GeneratedOnigurumaShapes.Map[name]();
         }
 
-        var pattern = OnigurumaPattern.Parse(Shapes.First(s => s.Name == name).Pattern, RegexProfiles.OnigurumaTextMate);
-        return engine == "compiled" ? pattern.Compile() : pattern;
+        var pattern = OnigurumaPattern.Parse(Shapes.First(s => s.Name == name).Pattern, RegexProfiles.OnigurumaTextMate, Interpreted);
+        return engine == "kernels" ? pattern.WithInterpretedKernels() : pattern;
     }
 
     // The distinct patterns and sample lines of one grammar of the Oniguruma corpus, identified by its first sample line.

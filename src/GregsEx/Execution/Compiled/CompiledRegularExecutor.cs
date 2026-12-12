@@ -8,7 +8,7 @@ namespace GregsEx.Execution.Compiled;
 // RegularCore executor backed by a lowered kernel. The kernel is a pure match function; everything observable
 // (admission, validation, budget, failure publication, output) stays here and in ThompsonExecutor so compiled and
 // interpreted execution cannot drift. Any case the kernel does not model re-enters the interpreter after admission.
-internal sealed class CompiledRegularExecutor : IRegularExecutor
+internal sealed class CompiledRegularExecutor : IRegularExecutor, IKernelExecutor
 {
     // Backtrack stack ints reserved in Scratch (three ints per entry).
     internal const int StackInts = 3 * 4096;
@@ -22,8 +22,11 @@ internal sealed class CompiledRegularExecutor : IRegularExecutor
     private readonly CoreKernel _plainKernel;
     private readonly int _groups;
 
-    // Keeps the process-wide compiled-kernel reservation alive exactly as long as the kernels.
-    internal CompiledKernelBudget.Lease? Lease { get; init; }
+    // Bytes the interpreted kernels retain; zero for source-generated kernels, which are static code.
+    public long KernelBytes { get; init; }
+    // Whether the kernels are source-generated code (the Compiled backend) rather than an interpreted plan.
+    public bool Generated { get; init; }
+    IRegularExecutor IKernelExecutor.Fallback => _fallback;
     internal ThompsonExecutor Interpreter => _fallback;
 
     internal CompiledRegularExecutor(ThompsonExecutor fallback, CoreKernel plainKernel, CoreKernel captureKernel)

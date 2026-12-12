@@ -20,7 +20,7 @@ using GregsEx.Flavors.Pcre2.Runtime.Composition;
 namespace GregsEx.Execution.Compiled;
 
 // Executor-free planning front end. It parses a pattern to its flavor program and applies the same eligibility and benefit rules
-// as the runtime Compile() path, but it never builds an interpreter or workspace. It is the only planning surface the build-time
+// as Auto's kernel tier, but it never builds an interpreter or workspace. It is the only planning surface the build-time
 // source generator uses, so this file and everything it reaches also compile as netstandard2.0.
 internal static class SourcePlanner
 {
@@ -153,7 +153,7 @@ internal static class SourcePlanner
         var accelerator = new EcmaAccelerator(program, unicode!.CaseTables);
         if (accelerator.HasDirectPlan)
         {
-            reason = "The interpreter's accelerated direct plan already serves this pattern; a compiled kernel shows no benefit.";
+            reason = "The interpreter's accelerated direct plan already serves this pattern; kernels show no benefit.";
             return false;
         }
         // The kernel keeps the interpreter's search-level prefilters: a required literal, else the required ASCII units.
@@ -199,7 +199,7 @@ internal static class SourcePlanner
         // Whole-pattern direct plans (literal, alternation, set repeat, atomic sequence) already beat the generic kernel.
         if (new Pcre2Accelerator(program, Pcre2Data.Instance.Bind(program.Profile.CharacterTables)).HasDirectPlan)
         {
-            reason = "The interpreter's accelerated direct plan already serves this pattern; a compiled kernel shows no benefit.";
+            reason = "The interpreter's accelerated direct plan already serves this pattern; kernels show no benefit.";
             return false;
         }
         return Pcre2KernelPlan.TryCreate(program, LoweringLimits.Default, out plan, out reason);

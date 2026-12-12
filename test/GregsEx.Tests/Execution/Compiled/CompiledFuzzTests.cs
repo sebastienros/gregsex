@@ -72,7 +72,7 @@ public class CompiledFuzzTests
             {
                 oracle = RegexPattern.Parse(pattern, new RegularCoreProfile(RegularCoreMode.Utf16CodeUnits),
                     new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Interpreted, defaultMatchLimits: limits));
-                compiled = oracle.Compile();
+                compiled = oracle.WithInterpretedKernels();
             }
             catch (Exception e) when (e is RegexParseException or NotSupportedException) { continue; }
             lowered++;

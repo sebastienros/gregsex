@@ -20,12 +20,15 @@ dotnet run -c Release --project benchmarks/GregsEx.Benchmarks -- \
   --exporters json --iterationTime 200 --warmupCount 3 --iterationCount 3 --launchCount 1
 ```
 
-Its 54 cases cover all six GregsEx flavors and BCL interpreted, runtime-compiled,
-and source-generated execution where supported. All use `((a)|b)+c`, no flags,
+Its cases cover all six GregsEx flavors (interpreted, the kernel tier, and
+source-generated) and BCL (interpreted, compiled, and source-generated) where
+supported. All use `((a)|b)+c`, no flags,
 `bbaaac` for short matching/captures, and 256 `a` characters followed by `c` for
 long matching. POSIX uses equivalent ASCII bytes; other profiles use UTF-16.
 XSD has non-capturing groups, so capture extraction is excluded for that flavor.
-POSIX has no runtime-compiled or source-generated rows.
+POSIX has no kernel or source-generated rows. The GregsEx kernel tier runs
+interpreted kernels and reports the `Interpreted` backend; only source-generated
+kernels report `Compiled`.
 
 Setup checks actual GregsEx backends, profile/data identities, complete short
 capture offsets/participation, matching and no-match results. Each case uses

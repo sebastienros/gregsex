@@ -7,7 +7,6 @@ using Xunit;
 
 namespace GregsEx.Tests.Contracts.Acceleration;
 
-[Collection("AutoCompilationSwitch")]
 public sealed class AcceleratorContractTests
 {
     [Fact]
@@ -16,13 +15,20 @@ public sealed class AcceleratorContractTests
         Assert.Equal(AcceleratorSwitches.None, ExecutionModePolicy.SwitchesFor(RegexExecutionMode.Interpreted));
         var auto = ExecutionModePolicy.SwitchesFor(RegexExecutionMode.Auto);
         Assert.Equal(AcceleratorSwitches.Semantic, auto & AcceleratorSwitches.Semantic);
-        Assert.Equal(CompilationContract.IsAutoCompilationPermitted, auto.HasFlag(AcceleratorSwitches.Compiled));
-        Assert.False(AppContext.TryGetSwitch(CompilationContract.AutoCompilationSwitch, out var enabled) && enabled);
-        Assert.False(auto.HasFlag(AcceleratorSwitches.Compiled));
+        Assert.True(auto.HasFlag(AcceleratorSwitches.Kernels));
     }
 
     [Fact]
-    public void OnlyCompiledExecutionReportsTheCompiledBackend()
+    public void AutoIsTheDefaultExecutionMode()
+    {
+        Assert.Equal(RegexExecutionMode.Auto, new RegexCompileOptions().ExecutionMode);
+        Assert.Equal(RegexExecutionMode.Auto, new Pcre2CompileOptions().ExecutionMode);
+        Assert.Equal(RegexExecutionMode.Auto, new OnigurumaCompileOptions().ExecutionMode);
+        Assert.Equal(RegexExecutionMode.Auto, OnigurumaCompileOptions.TextMate.ExecutionMode);
+    }
+
+    [Fact]
+    public void OnlyGeneratedKernelsReportTheCompiledBackend()
     {
         foreach (var kind in Enum.GetValues<AcceleratorKind>())
         {
@@ -31,22 +37,23 @@ public sealed class AcceleratorContractTests
         }
     }
 
-#if !GREGSEX_NETSTANDARD_ASSET
+    // No runtime code generation remains: no public member needs dynamic code or unreferenced code, and there is no
+    // Compile() to call.
     [Fact]
-    public void CompileDeclarationAndShippedMethodAreAnnotated()
+    public void NoPublicMemberRequiresDynamicOrUnreferencedCode()
     {
-        var method = typeof(IRegexCompilation).GetMethod(nameof(IRegexCompilation.Compile))!;
-        var attribute = method.GetCustomAttribute<RequiresDynamicCodeAttribute>();
-        Assert.NotNull(attribute);
-        Assert.Equal(CompilationContract.RequiresDynamicCodeMessage, attribute!.Message);
-        var trim = method.GetCustomAttribute<RequiresUnreferencedCodeAttribute>();
-        Assert.NotNull(trim);
-        Assert.Equal(CompilationContract.RequiresUnreferencedCodeMessage, trim!.Message);
-        var shipped = typeof(RegexPattern).GetMethod("Compile", BindingFlags.Public | BindingFlags.Instance)!;
-        Assert.Equal(CompilationContract.RequiresDynamicCodeMessage, shipped.GetCustomAttribute<RequiresDynamicCodeAttribute>()!.Message);
-        Assert.Equal(CompilationContract.RequiresUnreferencedCodeMessage, shipped.GetCustomAttribute<RequiresUnreferencedCodeAttribute>()!.Message);
+        foreach (var type in typeof(RegexPattern).Assembly.GetExportedTypes())
+        {
+            foreach (var member in type.GetMembers(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
+            {
+                Assert.Null(member.GetCustomAttribute<RequiresDynamicCodeAttribute>());
+                Assert.Null(member.GetCustomAttribute<RequiresUnreferencedCodeAttribute>());
+            }
+        }
+
+        Assert.Null(typeof(RegexPattern).GetMethod("Compile", Type.EmptyTypes));
+        Assert.Null(typeof(OnigurumaPattern).GetMethod("Compile", Type.EmptyTypes));
     }
-#endif
 
     [Fact]
     public void SpanKernelDelegatesTakeSpansByValueAndRunStateByReference()
@@ -64,26 +71,24 @@ public sealed class AcceleratorContractTests
         Assert.False(default(LoweringLimits).IsValid);
     }
 
-#if !GREGSEX_NETSTANDARD_ASSET
+    // Runtime code generation is gone: no FastExpressionCompiler source, reference, binary or notice remains.
     [Fact]
-    public void FastExpressionCompilerSourceIsInternalOnly()
+    public void NoFastExpressionCompilerIsShipped()
     {
         var assembly = typeof(RegexPattern).Assembly;
-        var fec = assembly.GetTypes().Where(t => t.Namespace?.StartsWith("FastExpressionCompiler", StringComparison.Ordinal) == true).ToArray();
-        Assert.NotEmpty(fec);
-        Assert.DoesNotContain(fec, t => t.IsVisible);
+        Assert.DoesNotContain(assembly.GetTypes(), t => t.Namespace?.StartsWith("FastExpressionCompiler", StringComparison.Ordinal) == true);
         Assert.DoesNotContain(assembly.GetReferencedAssemblies(), a => a.Name!.StartsWith("FastExpressionCompiler", StringComparison.Ordinal));
         Assert.Empty(Directory.GetFiles(AppContext.BaseDirectory, "FastExpressionCompiler*.dll"));
+        Assert.DoesNotContain("FastExpressionCompiler", File.ReadAllText(RepositoryFile("Directory.Packages.props")));
+        Assert.DoesNotContain("FastExpressionCompiler", File.ReadAllText(RepositoryFile("src/GregsEx/GregsEx.csproj")));
     }
-#endif
 
     [Fact]
-    public void ThirdPartyNoticeCarriesTheMitTermsAndIsPacked()
+    public void ThirdPartyNoticeIsPacked()
     {
         var notice = File.ReadAllText(RepositoryFile("THIRD-PARTY-NOTICES.txt"));
-        Assert.Contains("FastExpressionCompiler.Internal.src 6.0.0", notice);
-        Assert.Contains("Maksim Volkau", notice);
-        Assert.Contains("Permission is hereby granted", notice);
+        Assert.DoesNotContain("FastExpressionCompiler", notice);
+        Assert.Contains("Oniguruma 6.9.10", notice);
         Assert.Contains("THIRD-PARTY-NOTICES.txt", File.ReadAllText(RepositoryFile("src/GregsEx/GregsEx.csproj")));
     }
 

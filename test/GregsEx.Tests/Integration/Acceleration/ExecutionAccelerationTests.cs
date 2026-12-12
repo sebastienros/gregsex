@@ -5,10 +5,11 @@ using Xunit;
 
 namespace GregsEx.Tests.Integration.Acceleration;
 
-[CollectionDefinition("AutoCompilationSwitch", DisableParallelization = true)]
-public sealed class AutoCompilationSwitchCollection;
+// Allocation checks are only meaningful once the JIT has tiered up the framework helpers, which parallel test load delays.
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class AllocationSensitiveCollection { public const string Name = "AllocationSensitive"; }
 
-[Collection("AutoCompilationSwitch")]
+[Collection(AllocationSensitiveCollection.Name)]
 public sealed partial class ExecutionAccelerationTests
 {
     private const string GeneralPattern = "((a)|b)+c";
@@ -19,135 +20,101 @@ public sealed partial class ExecutionAccelerationTests
     [GeneratedPattern(GeneralPattern, EcmaScriptFlags.None)]
     private static partial RegexPattern GeneratedEcmaGeneral();
 
-    private static AutoSwitchScope WithAutoCompilation(bool enabled) => new(enabled);
-
-    private readonly struct AutoSwitchScope : IDisposable
-    {
-        public AutoSwitchScope(bool enabled) => AppContext.SetSwitch(CompilationContract.AutoCompilationSwitch, enabled);
-        public void Dispose() => AppContext.SetSwitch(CompilationContract.AutoCompilationSwitch, false);
-    }
-
-#if !GREGSEX_NETSTANDARD_ASSET
+    // Auto attaches interpreted kernels wherever the planner lowers the pattern, on every runtime: they report the
+    // Interpreted backend, since no code is generated. POSIX and byte inputs have no kernels; Interpreted never does.
     [Fact]
-    public void GuardedAutoCompilationSelectsCompiledBackendOnlyWhenSwitchIsEnabled()
+    public void AutoAttachesInterpretedKernelsWithoutGeneratingCode()
     {
-        using (WithAutoCompilation(false))
+        var core = RegexPattern.Parse(GeneralPattern, new RegularCoreProfile(), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Auto));
+        var ecma = RegexPattern.Parse(GeneralPattern, new EcmaScriptProfile(), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Auto));
+        var xsd = RegexPattern.Parse(GeneralPattern, new XsdProfile(), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Auto));
+        var xpath = RegexPattern.Parse(GeneralPattern, new XPathProfile(), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Auto));
+        var pcre = RegexPattern.Parse(GeneralPattern, new Pcre2Profile(), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Auto));
+        var posix = RegexPattern.Parse(GeneralPattern, new PosixProfile(PosixDialect.Extended), new RegexCompileOptions(RegexInputKind.Bytes, RegexExecutionMode.Auto));
+        var bytes = RegexPattern.Parse(GeneralPattern, new RegularCoreProfile(RegularCoreMode.RawBytes), new RegexCompileOptions(RegexInputKind.Bytes, RegexExecutionMode.Auto));
+        var byDefault = RegexPattern.Parse(GeneralPattern, new EcmaScriptProfile());
+        var interpreted = RegexPattern.Parse(GeneralPattern, new RegularCoreProfile(), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Interpreted));
+
+        foreach (var pattern in new[] { core, ecma, xsd, xpath, pcre, byDefault })
         {
-            Assert.False(CompilationContract.IsAutoCompilationPermitted);
-            Assert.False(ExecutionModePolicy.SwitchesFor(RegexExecutionMode.Auto).HasFlag(AcceleratorSwitches.Compiled));
-
-            var core = RegexPattern.Parse(GeneralPattern, new RegularCoreProfile(), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Auto));
-            var ecma = RegexPattern.Parse(GeneralPattern, new EcmaScriptProfile(), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Auto));
-            var xsd = RegexPattern.Parse(GeneralPattern, new XsdProfile(), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Auto));
-            var xpath = RegexPattern.Parse(GeneralPattern, new XPathProfile(), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Auto));
-            var pcre = RegexPattern.Parse(GeneralPattern, new Pcre2Profile(), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Auto));
-
-            Assert.Equal(RegexExecutionBackend.Interpreted, core.ExecutionBackend);
-            Assert.Equal(RegexExecutionBackend.Interpreted, ecma.ExecutionBackend);
-            Assert.Equal(RegexExecutionBackend.Interpreted, xsd.ExecutionBackend);
-            Assert.Equal(RegexExecutionBackend.Interpreted, xpath.ExecutionBackend);
-            Assert.Equal(RegexExecutionBackend.Interpreted, pcre.ExecutionBackend);
+            Assert.True(pattern.HasKernels);
+            Assert.Equal(RegexExecutionBackend.Interpreted, pattern.ExecutionBackend);
         }
 
-        using (WithAutoCompilation(true))
+        foreach (var pattern in new[] { posix, bytes, interpreted })
         {
-            Assert.True(CompilationContract.IsAutoCompilationPermitted);
-            Assert.True(ExecutionModePolicy.SwitchesFor(RegexExecutionMode.Auto).HasFlag(AcceleratorSwitches.Compiled));
-
-            var core = RegexPattern.Parse(GeneralPattern, new RegularCoreProfile(), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Auto));
-            var ecma = RegexPattern.Parse(GeneralPattern, new EcmaScriptProfile(), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Auto));
-            var xsd = RegexPattern.Parse(GeneralPattern, new XsdProfile(), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Auto));
-            var xpath = RegexPattern.Parse(GeneralPattern, new XPathProfile(), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Auto));
-            var pcre = RegexPattern.Parse(GeneralPattern, new Pcre2Profile(), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Auto));
-            var posix = RegexPattern.Parse(GeneralPattern, new PosixProfile(PosixDialect.Extended), new RegexCompileOptions(RegexInputKind.Bytes, RegexExecutionMode.Auto));
-
-            Assert.Equal(RegexExecutionBackend.Compiled, core.ExecutionBackend);
-            Assert.Equal(RegexExecutionBackend.Compiled, ecma.ExecutionBackend);
-            Assert.Equal(RegexExecutionBackend.Compiled, xsd.ExecutionBackend);
-            Assert.Equal(RegexExecutionBackend.Compiled, xpath.ExecutionBackend);
-            Assert.Equal(RegexExecutionBackend.Compiled, pcre.ExecutionBackend);
-            Assert.Equal(RegexExecutionBackend.Interpreted, posix.ExecutionBackend);
-
-            var interpretedCore = RegexPattern.Parse(GeneralPattern, new RegularCoreProfile(), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Interpreted));
-            Assert.Equal(RegexExecutionBackend.Interpreted, interpretedCore.ExecutionBackend);
+            Assert.False(pattern.HasKernels);
+            Assert.Equal(RegexExecutionBackend.Interpreted, pattern.ExecutionBackend);
         }
+
+        var onig = OnigurumaPattern.Parse(GeneralPattern);
+        var onigInterpreted = OnigurumaPattern.Parse(GeneralPattern, options: new OnigurumaCompileOptions(executionMode: RegexExecutionMode.Interpreted));
+        Assert.True(onig.HasKernels);
+        Assert.False(onigInterpreted.HasKernels);
+        Assert.Equal(RegexExecutionBackend.Interpreted, onig.ExecutionBackend);
     }
-#endif
 
     [Theory]
     [InlineData("the")]
     [InlineData("([a-z]+)=([a-z0-9]+)")]
     [InlineData("^[a-z ]+$")]
-    public void AutoPreservesSemanticFastPathsWithoutCompilingWhenSwitchIsEnabled(string pattern)
+    public void AutoPreservesSemanticFastPathsWithoutKernels(string pattern)
     {
-        using (WithAutoCompilation(true))
-        {
-            var auto = RegexPattern.Parse(pattern, new RegularCoreProfile(), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Auto));
-            // Semantic accelerators (Literal, KeyValue, AnchoredClassRun) report Interpreted; only compiled/generated kernels report Compiled.
-            Assert.Equal(RegexExecutionBackend.Interpreted, auto.ExecutionBackend);
+        var auto = RegexPattern.Parse(pattern, new RegularCoreProfile(), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Auto));
+        // Semantic accelerators (Literal, KeyValue, AnchoredClassRun) report Interpreted; only compiled/generated kernels report Compiled.
+        Assert.Equal(RegexExecutionBackend.Interpreted, auto.ExecutionBackend);
 
-            // Direct plans in ECMAScript and PCRE2 also stay Interpreted when Auto compilation is enabled.
-            var ecmaDirect = RegexPattern.Parse("the", new EcmaScriptProfile(), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Auto));
-            var pcreDirect = RegexPattern.Parse("the", new Pcre2Profile(), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Auto));
-            Assert.Equal(RegexExecutionBackend.Interpreted, ecmaDirect.ExecutionBackend);
-            Assert.Equal(RegexExecutionBackend.Interpreted, pcreDirect.ExecutionBackend);
-        }
+        // Direct plans in ECMAScript and PCRE2 also run without kernels.
+        var ecmaDirect = RegexPattern.Parse("the", new EcmaScriptProfile(), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Auto));
+        var pcreDirect = RegexPattern.Parse("the", new Pcre2Profile(), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Auto));
+        Assert.Equal(RegexExecutionBackend.Interpreted, ecmaDirect.ExecutionBackend);
+        Assert.Equal(RegexExecutionBackend.Interpreted, pcreDirect.ExecutionBackend);
     }
 
     [Fact]
-    public void AutoCompilationRespectsMaxPlanBytesAndFallsBackCleanly()
+    public void AutoKernelsRespectMaxPlanBytesAndFallBackCleanly()
     {
         var interpreted = RegexPattern.Parse(GeneralPattern, new RegularCoreProfile(), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Interpreted));
-        using (WithAutoCompilation(true))
-        {
-            // Give exact plan budget for the semantic program so the additional compiled kernel reservation exceeds MaxPlanBytes and falls back to Interpreted.
-            var tightOptions = new RegexCompileOptions(
-                RegexInputKind.Utf16,
-                RegexExecutionMode.Auto,
-                limits: new RegexCompileLimits(maxPlanBytes: interpreted.RetainedBytes));
-            var tightPattern = RegexPattern.Parse(GeneralPattern, new RegularCoreProfile(), tightOptions);
-            Assert.Equal(RegexExecutionBackend.Interpreted, tightPattern.ExecutionBackend);
+        // Give exact plan budget for the semantic program so the additional kernel reservation exceeds MaxPlanBytes: no kernels.
+        var tightOptions = new RegexCompileOptions(
+            RegexInputKind.Utf16,
+            RegexExecutionMode.Auto,
+            limits: new RegexCompileLimits(maxPlanBytes: interpreted.RetainedBytes));
+        var tightPattern = RegexPattern.Parse(GeneralPattern, new RegularCoreProfile(), tightOptions);
+        Assert.Equal(RegexExecutionBackend.Interpreted, tightPattern.ExecutionBackend);
+        Assert.False(tightPattern.HasKernels);
 
-            using var workspace = tightPattern.CreateWorkspace();
-            Assert.Equal(RegexSearchStatus.Match, workspace.Find("xx ababc yy", 0, out var span));
-            Assert.Equal(new RegexMatchRange(3, 5), span);
-        }
+        using var workspace = tightPattern.CreateWorkspace();
+        Assert.Equal(RegexSearchStatus.Match, workspace.Find("xx ababc yy", 0, out var span));
+        Assert.Equal(new RegexMatchRange(3, 5), span);
     }
 
     [Fact]
-    public void GeneratedPatternsWorkWhenAutoCompilationSwitchIsEnabled()
+    public void GeneratedPatternsReportTheCompiledBackend()
     {
-        using (WithAutoCompilation(true))
-        {
-            var core = GeneratedCoreGeneral();
-            var ecma = GeneratedEcmaGeneral();
-            Assert.Equal(RegexExecutionBackend.Compiled, core.ExecutionBackend);
-            Assert.Equal(RegexExecutionBackend.Compiled, ecma.ExecutionBackend);
+        var core = GeneratedCoreGeneral();
+        var ecma = GeneratedEcmaGeneral();
+        Assert.Equal(RegexExecutionBackend.Compiled, core.ExecutionBackend);
+        Assert.Equal(RegexExecutionBackend.Compiled, ecma.ExecutionBackend);
 
-            using var coreSpace = core.CreateWorkspace();
-            using var ecmaSpace = ecma.CreateWorkspace();
-            var coreCaptures = new RegexCapture[core.GroupCount];
-            var ecmaCaptures = new RegexCapture[ecma.GroupCount];
-            Assert.Equal(RegexSearchStatus.Match, coreSpace.FindCaptures("prefix ababc!", 0, coreCaptures, out var coreSpan));
-            Assert.Equal(RegexSearchStatus.Match, ecmaSpace.FindCaptures("prefix ababc!", 0, ecmaCaptures, out var ecmaSpan));
-            Assert.Equal(new RegexMatchRange(7, 5), coreSpan);
-            Assert.Equal(coreSpan, ecmaSpan);
-            Assert.Equal(coreCaptures, ecmaCaptures);
-        }
+        using var coreSpace = core.CreateWorkspace();
+        using var ecmaSpace = ecma.CreateWorkspace();
+        var coreCaptures = new RegexCapture[core.GroupCount];
+        var ecmaCaptures = new RegexCapture[ecma.GroupCount];
+        Assert.Equal(RegexSearchStatus.Match, coreSpace.FindCaptures("prefix ababc!", 0, coreCaptures, out var coreSpan));
+        Assert.Equal(RegexSearchStatus.Match, ecmaSpace.FindCaptures("prefix ababc!", 0, ecmaCaptures, out var ecmaSpan));
+        Assert.Equal(new RegexMatchRange(7, 5), coreSpan);
+        Assert.Equal(coreSpan, ecmaSpan);
+        Assert.Equal(coreCaptures, ecmaCaptures);
     }
 
-#if !GREGSEX_NETSTANDARD_ASSET
     [Fact]
-    public void EcmaScriptHostOperationsMatchUnderInterpretedAndAutoCompiled()
+    public void EcmaScriptHostOperationsMatchUnderInterpretedAndAutoKernels()
     {
         var input = "ok ababc; ok ac; done";
         var interpreted = RegexPattern.Parse(GeneralPattern, new EcmaScriptProfile(EcmaScriptFlags.Global), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Interpreted));
-        RegexPattern autoCompiled;
-        using (WithAutoCompilation(true))
-        {
-            autoCompiled = RegexPattern.Parse(GeneralPattern, new EcmaScriptProfile(EcmaScriptFlags.Global), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Auto));
-        }
-        Assert.Equal(RegexExecutionBackend.Compiled, autoCompiled.ExecutionBackend);
+        var autoCompiled = RegexPattern.Parse(GeneralPattern, new EcmaScriptProfile(EcmaScriptFlags.Global), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Auto));
+        Assert.True(autoCompiled.HasKernels);
 
         using var oracleMatcher = EcmaScriptMatcher.Bind(interpreted);
         using var autoMatcher = EcmaScriptMatcher.Bind(autoCompiled);
@@ -163,7 +130,6 @@ public sealed partial class ExecutionAccelerationTests
             Assert.Equal(oracleGroups, autoGroups);
         }
     }
-#endif
 
     public static IEnumerable<TheoryDataRow<string, string>> CrossFlavorDifferentialData()
     {
@@ -215,15 +181,16 @@ public sealed partial class ExecutionAccelerationTests
 
         var kind = flavor == "Posix" ? RegexInputKind.Bytes : RegexInputKind.Utf16;
         var oracle = RegexPattern.Parse(pattern, profile, new RegexCompileOptions(kind, RegexExecutionMode.Interpreted));
-        RegexPattern autoSemantic;
-        using (WithAutoCompilation(false))
-        {
-            autoSemantic = RegexPattern.Parse(pattern, profile, new RegexCompileOptions(kind, RegexExecutionMode.Auto));
-        }
+        // Auto as selected (semantic accelerators or interpreted kernels), and the kernel tier forced where the planner lowers the pattern.
+        var autoSemantic = RegexPattern.Parse(pattern, profile, new RegexCompileOptions(kind, RegexExecutionMode.Auto));
         RegexPattern autoCompiled;
-        using (WithAutoCompilation(true))
+        try
         {
-            autoCompiled = RegexPattern.Parse(pattern, profile, new RegexCompileOptions(kind, RegexExecutionMode.Auto));
+            autoCompiled = oracle.WithInterpretedKernels();
+        }
+        catch (NotSupportedException)
+        {
+            autoCompiled = autoSemantic;
         }
 
         using var oracleSpace = oracle.CreateWorkspace();
@@ -288,71 +255,63 @@ public sealed partial class ExecutionAccelerationTests
     [Fact]
     public void LimitsAndCancellationHoldAcrossAutoTiers()
     {
-        using (WithAutoCompilation(true))
+        var patterns = new[]
         {
-            var patterns = new[]
-            {
-                "the",                          // Literal
-                "^([0-9]{4})-([0-9]{2})$",      // OnePass
-                "(a|b)*c",                      // DFA / Compiled
-                GeneralPattern,                 // Compiled
-            };
-            var text = string.Concat(Enumerable.Repeat("xxxx ", 400)) + "aaabbc ok";
-            using var cts = new CancellationTokenSource();
-            cts.Cancel();
+            "the",                          // Literal
+            "^([0-9]{4})-([0-9]{2})$",      // OnePass
+            "(a|b)*c",                      // DFA / Compiled
+            GeneralPattern,                 // Compiled
+        };
+        var text = string.Concat(Enumerable.Repeat("xxxx ", 400)) + "aaabbc ok";
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
 
-            foreach (var p in patterns)
-            {
-                var pattern = RegexPattern.Parse(p, new RegularCoreProfile(), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Auto));
-                using var space = pattern.CreateWorkspace();
-                Assert.Equal(RegexSearchStatus.Cancelled, space.Find(text, 0, out _, new RegexMatchOptions { CancellationToken = cts.Token }));
+        foreach (var p in patterns)
+        {
+            var pattern = RegexPattern.Parse(p, new RegularCoreProfile(), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Auto));
+            using var space = pattern.CreateWorkspace();
+            Assert.Equal(RegexSearchStatus.Cancelled, space.Find(text, 0, out _, new RegexMatchOptions { CancellationToken = cts.Token }));
 
-                var tinyWork = new RegexMatchOptions { Limits = new RegexMatchLimits(maxWork: 1) };
-                var status = space.Find(text, 0, out _, tinyWork);
-                Assert.True(status is RegexSearchStatus.LimitExceeded or RegexSearchStatus.NoMatch);
-            }
+            var tinyWork = new RegexMatchOptions { Limits = new RegexMatchLimits(maxWork: 1) };
+            var status = space.Find(text, 0, out _, tinyWork);
+            Assert.True(status is RegexSearchStatus.LimitExceeded or RegexSearchStatus.NoMatch);
         }
     }
 
-#if !GREGSEX_NETSTANDARD_ASSET
     [Fact]
     public async Task SharedAutoPatternsServeConcurrentWorkspacesWithoutCrossTalk()
     {
-        using (WithAutoCompilation(true))
+        var pattern = RegexPattern.Parse(GeneralPattern, new EcmaScriptProfile(), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Auto));
+        Assert.True(pattern.HasKernels);
+        var inputs = new[]
         {
-            var pattern = RegexPattern.Parse(GeneralPattern, new EcmaScriptProfile(), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Auto));
-            Assert.Equal(RegexExecutionBackend.Compiled, pattern.ExecutionBackend);
-            var inputs = new[]
-            {
-                ("xx ababc alpha", new RegexMatchRange(3, 5)),
-                ("zzzzzz ac beta!", new RegexMatchRange(7, 2)),
-                ("no issues here", default),
-            };
+            ("xx ababc alpha", new RegexMatchRange(3, 5)),
+            ("zzzzzz ac beta!", new RegexMatchRange(7, 2)),
+            ("no issues here", default),
+        };
 
-            var tasks = Enumerable.Range(0, 8).Select(worker => Task.Run(() =>
+        var tasks = Enumerable.Range(0, 8).Select(worker => Task.Run(() =>
+        {
+            using var space = pattern.CreateWorkspace();
+            var captures = new RegexCapture[pattern.GroupCount];
+            for (var i = 0; i < 300; i++)
             {
-                using var space = pattern.CreateWorkspace();
-                var captures = new RegexCapture[pattern.GroupCount];
-                for (var i = 0; i < 300; i++)
+                var (text, expectedSpan) = inputs[(worker + i) % inputs.Length];
+                var status = space.FindCaptures(text, 0, captures, out var span);
+                if (expectedSpan.Length == 0)
                 {
-                    var (text, expectedSpan) = inputs[(worker + i) % inputs.Length];
-                    var status = space.FindCaptures(text, 0, captures, out var span);
-                    if (expectedSpan.Length == 0)
-                    {
-                        Assert.Equal(RegexSearchStatus.NoMatch, status);
-                    }
-                    else
-                    {
-                        Assert.Equal(RegexSearchStatus.Match, status);
-                        Assert.Equal(expectedSpan, span);
-                    }
+                    Assert.Equal(RegexSearchStatus.NoMatch, status);
                 }
-            })).ToArray();
+                else
+                {
+                    Assert.Equal(RegexSearchStatus.Match, status);
+                    Assert.Equal(expectedSpan, span);
+                }
+            }
+        })).ToArray();
 
-            await Task.WhenAll(tasks);
-        }
+        await Task.WhenAll(tasks);
     }
-#endif
 
     private static long SteadyStateBytes(Func<RegexSearchStatus> call)
     {
@@ -379,30 +338,25 @@ public sealed partial class ExecutionAccelerationTests
         return best;
     }
 
-#if !GREGSEX_NETSTANDARD_ASSET
     [Fact]
     public void SteadyStateMatchingUnderAutoAllocatesZeroForUtf16AndBytes()
     {
-        using (WithAutoCompilation(true))
-        {
-            var utf16Pattern = RegexPattern.Parse(GeneralPattern, new RegularCoreProfile(), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Auto));
-            var bytesPattern = RegexPattern.Parse(GeneralPattern, new RegularCoreProfile(RegularCoreMode.RawBytes), new RegexCompileOptions(RegexInputKind.Bytes, RegexExecutionMode.Auto));
-            Assert.Equal(RegexExecutionBackend.Compiled, utf16Pattern.ExecutionBackend);
-            // RawBytes patterns run on the byte-oriented semantic/interpreted tiers and still allocate 0 bytes in steady state.
-            Assert.Equal(RegexExecutionBackend.Interpreted, bytesPattern.ExecutionBackend);
+        var utf16Pattern = RegexPattern.Parse(GeneralPattern, new RegularCoreProfile(), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Auto));
+        var bytesPattern = RegexPattern.Parse(GeneralPattern, new RegularCoreProfile(RegularCoreMode.RawBytes), new RegexCompileOptions(RegexInputKind.Bytes, RegexExecutionMode.Auto));
+        Assert.True(utf16Pattern.HasKernels);
+        // RawBytes patterns run on the byte-oriented semantic/interpreted tiers and still allocate 0 bytes in steady state.
+        Assert.Equal(RegexExecutionBackend.Interpreted, bytesPattern.ExecutionBackend);
 
-            using var utf16Space = utf16Pattern.CreateWorkspace();
-            using var bytesSpace = bytesPattern.CreateWorkspace();
-            var utf16Captures = new RegexCapture[utf16Pattern.GroupCount];
-            var bytesCaptures = new RegexCapture[bytesPattern.GroupCount];
-            var text = "prefix ababc suffix";
-            var utf8 = Encoding.UTF8.GetBytes(text);
+        using var utf16Space = utf16Pattern.CreateWorkspace();
+        using var bytesSpace = bytesPattern.CreateWorkspace();
+        var utf16Captures = new RegexCapture[utf16Pattern.GroupCount];
+        var bytesCaptures = new RegexCapture[bytesPattern.GroupCount];
+        var text = "prefix ababc suffix";
+        var utf8 = Encoding.UTF8.GetBytes(text);
 
-            Assert.Equal(0, SteadyStateBytes(() => utf16Space.FindCaptures(text, 0, utf16Captures, out _)));
-            Assert.Equal(0, SteadyStateBytes(() => utf16Space.Find(text, 0, out _)));
-            Assert.Equal(0, SteadyStateBytes(() => bytesSpace.FindCaptures(utf8, 0, bytesCaptures, out _)));
-            Assert.Equal(0, SteadyStateBytes(() => bytesSpace.Find(utf8, 0, out _)));
-        }
+        Assert.Equal(0, SteadyStateBytes(() => utf16Space.FindCaptures(text, 0, utf16Captures, out _)));
+        Assert.Equal(0, SteadyStateBytes(() => utf16Space.Find(text, 0, out _)));
+        Assert.Equal(0, SteadyStateBytes(() => bytesSpace.FindCaptures(utf8, 0, bytesCaptures, out _)));
+        Assert.Equal(0, SteadyStateBytes(() => bytesSpace.Find(utf8, 0, out _)));
     }
-#endif
 }

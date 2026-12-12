@@ -128,7 +128,7 @@ public class KernelSourceTests
         Assert.Equal("Succeeded", result.Status);
         var (plain, capture) = Compile(result);
 
-        var interpreted = OnigurumaPattern.Parse(pattern, RegexProfiles.OnigurumaTextMate);
+        var interpreted = OnigurumaPattern.Parse(pattern, RegexProfiles.OnigurumaTextMate, new OnigurumaCompileOptions(executionMode: RegexExecutionMode.Interpreted));
         var generated = interpreted.WithGeneratedKernels(result.Fingerprint, plain, capture);
         Assert.Equal(RegexExecutionBackend.Interpreted, interpreted.ExecutionBackend);
         Assert.Equal(RegexExecutionBackend.Compiled, generated.ExecutionBackend);

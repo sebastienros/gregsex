@@ -48,9 +48,9 @@ pool return/reuse, concurrent separate workspaces, and immutable plan safety.
 ## NativeAOT, trimming, and package boundaries
 
 Publish and run real consumers; analyzer-only builds do not establish deployment
-compatibility. `test/GregsEx.AotSmoke` exercises ordinary interpreted and Auto
-operations. `test/GregsEx.AotDiagnostics` checks expected explicit `Compile()`
-diagnostics. `test/GregsEx.TrimSmoke` checks trimmed JIT behavior.
+compatibility. `test/GregsEx.AotSmoke` exercises interpreted and Auto
+operations, Auto's interpreted kernels included, and generated kernels.
+`test/GregsEx.TrimSmoke` checks the same under trimmed JIT.
 [aot.yml](../../.github/workflows/aot.yml) runs them on linux-x64 before each release
 publish and on demand, not on pull requests or main.
 
@@ -67,21 +67,18 @@ pinned by `StrongNameTests`): .NET Framework refuses to load an unsigned assembl
 as TextMateSharp. The key pair is checked in on purpose, since strong names give identity, not security; keep it
 across releases, and give friend assemblies `InternalsVisibleTo` with `$(GregsExPublicKey)`.
 
-Ordinary interpreted/Auto consumers must remain warning-free. Explicit
-`Compile()` carries `RequiresDynamicCode` and `RequiresUnreferencedCode`;
-dedicated fixtures check IL3050/IL2026 and unsupported-runtime
-`PlatformNotSupportedException`. Do not suppress warnings on ordinary APIs.
-Inspect published artifacts to verify unreachable compiler/FEC code is removed.
-Dynamic-code support alone does not prove metadata preservation after trimming.
+Every consumer must remain warning-free under NativeAOT and trimming analysis: no
+public member requires dynamic or unreferenced code, and GregsEx generates no
+code at run time. Do not suppress warnings on public APIs.
 
-Test direct char/byte span delegates, by-reference outputs, loops, branches,
-capture updates, budget checks, unsupported lowering, and first invocation.
-Disable FEC's Expression.Compile fallback. Compiler defects and resource
-exhaustion remain failures, not successful fallback.
+Test the kernel tier for every flavor against the Interpreted oracle: forced
+interpreted kernels (`WithInterpretedKernels`) and generated kernels, loops,
+branches, captures, budget checks, declined plans, stack overflow, the one-shot
+path and steady-state allocation. Kernel defects and resource exhaustion remain
+failures, not successful fallback.
 
-Inspect the package for a single runtime assembly, optional generator/build
-assets, no exported FEC types, no FEC DLL or transitive source dependency,
-and distributed license/data notices.
+Inspect the package for a single runtime assembly, the optional generator, no
+build assets, no compiler dependency, and distributed license/data notices.
 
 ## Commands
 
@@ -105,8 +102,8 @@ dotnet test --project test/GregsEx.Tests -c Release -p:GregsExTargetFramework=ne
 ```
 
 Those runs load the shipped net8.0 or polyfilled netstandard2.0 `GregsEx.dll` (the latter
-has no FastExpressionCompiler and uses scalar search fallbacks) on any OS. Tests of explicit runtime compilation and
-netstandard-absent APIs are excluded there with `GREGSEX_NETSTANDARD_ASSET`; every other
+uses scalar search fallbacks) on any OS. Tests of netstandard-absent APIs are excluded there with
+`GREGSEX_NETSTANDARD_ASSET`; every other
 result must match the net10.0 run. It does not exercise the .NET Framework runtime itself, which rejects some
 collection behavior that .NET accepts (such as updating a dictionary value while enumerating it).
 

@@ -6,7 +6,7 @@ namespace GregsEx.Tests.Execution.Compiled;
 // The PCRE2 interpreter is the oracle for the compiled PCRE2 backend.
 public class Pcre2CompiledDifferentialTests
 {
-    private static readonly string[] Patterns =
+    internal static readonly string[] Patterns =
     [
         "[a-z]+(ing|ed)", "(wi|ri)n[a-z]*", "(a|b)*c", "ab(c|d)e", "a(b)*c", "(ab)+c", "(a)(b)(c)", ".b", "[^a]b", "(é|a)b",
         "(a?)(b?)c", "((a)|b)+c", "(a|ab)(c|bcd)(d*)", "x*abc", "[a-c]+d", "(ab){2}c", "a.*b", "(a+)(b+)?c", "(x)?(y)?z",
@@ -27,7 +27,7 @@ public class Pcre2CompiledDifferentialTests
         "(a|b)++c", "\\s*+\\w", "(?>(?:a|b)*)c", "(?>a(?=b))bc", "(?<=(?>a+))b", "x(?>y|z)*w", "a?+a", "(?:a?)++b", "[a-z]{1,3}+\\d",
     ];
 
-    private static readonly Pcre2CompileFlags[] Modes =
+    internal static readonly Pcre2CompileFlags[] Modes =
     [
         Pcre2CompileFlags.None, Pcre2CompileFlags.Caseless, Pcre2CompileFlags.Multiline, Pcre2CompileFlags.Dotall,
         Pcre2CompileFlags.Utf, Pcre2CompileFlags.Utf | Pcre2CompileFlags.Caseless,
@@ -83,7 +83,7 @@ public class Pcre2CompiledDifferentialTests
     private static RegexPattern? TryCompile(RegexPattern interpreted)
     {
         try
-        { return interpreted.Compile(); }
+        { return interpreted.WithInterpretedKernels(); }
         catch (NotSupportedException) { return null; }
     }
 
@@ -134,7 +134,7 @@ public class Pcre2CompiledDifferentialTests
             return;
         }
 
-        Assert.Equal(RegexExecutionBackend.Compiled, compiled.ExecutionBackend);
+        Assert.True(compiled.HasKernels);
         Compare(oracle, compiled);
     }
 
@@ -166,7 +166,7 @@ public class Pcre2CompiledDifferentialTests
             {
                 var pat = Parse(pattern, flags);
                 try
-                { pat.Compile(); }
+                { pat.WithInterpretedKernels(); }
                 catch (NotSupportedException e) { Assert.Fail(pattern + "/" + flags + ": " + e.Message); }
             }
         }
@@ -181,7 +181,7 @@ public class Pcre2CompiledDifferentialTests
             {
                 var pat = Parse(pattern, flags);
                 try
-                { pat.Compile(); }
+                { pat.WithInterpretedKernels(); }
                 catch (NotSupportedException e) { Assert.Fail(pattern + "/" + flags + ": " + e.Message); }
             }
         }
@@ -237,7 +237,7 @@ public class Pcre2CompiledDifferentialTests
     public void LookaroundKernelsMatchKnownResults(string pattern, string input, int startAt, string? expected)
     {
         var oracle = Parse(pattern, Pcre2CompileFlags.None);
-        var compiled = oracle.Compile();
+        var compiled = oracle.WithInterpretedKernels();
         foreach (var pat in new[] { oracle, compiled })
         {
             var ws = pat.CreateWorkspace();
@@ -265,10 +265,10 @@ public class Pcre2CompiledDifferentialTests
             try
             { oracle = Parse(pattern, Pcre2CompileFlags.None); }
             catch (RegexParseException) { continue; }
-            Assert.Throws<NotSupportedException>(() => oracle.Compile());
+            Assert.Throws<NotSupportedException>(() => oracle.WithInterpretedKernels());
         }
-        Assert.Throws<NotSupportedException>(() => Parse("a", Pcre2CompileFlags.Anchored).Compile());
-        Assert.Throws<NotSupportedException>(() => RegexPattern.Parse("ab+c", new Pcre2Profile(Pcre2CodeUnitWidth.Eight), new RegexCompileOptions(RegexInputKind.Bytes, RegexExecutionMode.Interpreted)).Compile());
-        Assert.Throws<NotSupportedException>(() => RegexPattern.Parse("a\\nb+c", new Pcre2Profile(Pcre2CodeUnitWidth.Sixteen, newline: Pcre2Newline.Crlf), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Interpreted)).Compile());
+        Assert.Throws<NotSupportedException>(() => Parse("a", Pcre2CompileFlags.Anchored).WithInterpretedKernels());
+        Assert.Throws<NotSupportedException>(() => RegexPattern.Parse("ab+c", new Pcre2Profile(Pcre2CodeUnitWidth.Eight), new RegexCompileOptions(RegexInputKind.Bytes, RegexExecutionMode.Interpreted)).WithInterpretedKernels());
+        Assert.Throws<NotSupportedException>(() => RegexPattern.Parse("a\\nb+c", new Pcre2Profile(Pcre2CodeUnitWidth.Sixteen, newline: Pcre2Newline.Crlf), new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Interpreted)).WithInterpretedKernels());
     }
 }

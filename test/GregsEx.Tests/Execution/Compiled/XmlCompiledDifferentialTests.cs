@@ -71,7 +71,7 @@ public class XmlCompiledDifferentialTests
     private static RegexPattern? TryCompile(RegexPattern interpreted)
     {
         try
-        { return interpreted.Compile(); }
+        { return interpreted.WithInterpretedKernels(); }
         catch (NotSupportedException) { return null; }
     }
 
@@ -122,7 +122,7 @@ public class XmlCompiledDifferentialTests
             return;
         }
 
-        Assert.Equal(RegexExecutionBackend.Compiled, compiled.ExecutionBackend);
+        Assert.True(compiled.HasKernels);
         Compare(oracle, compiled, xsd: true);
     }
 
@@ -140,7 +140,7 @@ public class XmlCompiledDifferentialTests
             return;
         }
 
-        Assert.Equal(RegexExecutionBackend.Compiled, compiled.ExecutionBackend);
+        Assert.True(compiled.HasKernels);
         Compare(oracle, compiled, xsd: false);
     }
 
@@ -192,7 +192,7 @@ public class XmlCompiledDifferentialTests
     public void InvalidAndAstralTextDelegatesToTheInterpreter()
     {
         var oracle = Parse("[a-z]+", new XPathProfile());
-        var compiled = oracle.Compile();
+        var compiled = oracle.WithInterpretedKernels();
         foreach (var text in new[] { "ab\u0001cd", "ab\uD800cd", "a😀b", "abc\uFFFEd" })
         {
             var expected = Describe(() => oracle.CreateWorkspace().IsMatch(text));

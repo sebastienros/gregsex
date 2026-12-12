@@ -17,6 +17,9 @@ public sealed class RegexWorkspace : IDisposable
     internal const long MetadataBytes = 128;
     private readonly RegexPattern _pattern;
     private readonly bool _allowGrowth;
+    // A one-shot convenience workspace: sized for, and admitted against, the flavor interpreter alone, so a pattern's
+    // kernels (and their backtrack stack) stay out of a search that is run once.
+    private readonly bool _interpreterOnly;
     private int[] _states = [];
     private int[] _captures = [];
     private int[] _scratch = [];
@@ -24,7 +27,7 @@ public sealed class RegexWorkspace : IDisposable
     private int _validLength = -1;
     private int _validNextStart = -1;
     private ulong _validHead, _validMid, _validTail;
-    private long PairStorageBytes => _pattern.Executor is Pcre2WorkspaceExecutor or Pcre2CompiledExecutor ? 32L + 16L * _pattern.GroupCount : 0;
+    private long PairStorageBytes => _pattern.InterpreterExecutor is Pcre2WorkspaceExecutor ? 32L + 16L * _pattern.GroupCount : 0;
     private int _lifecycle; // 0 idle, 1 active (including Reserve), 2 disposed
     /// <summary>Structured failure from the latest admitted operation; None for Match and NoMatch.</summary>
     public RegexExecutionFailure LastFailure { get; private set; }
@@ -33,10 +36,11 @@ public sealed class RegexWorkspace : IDisposable
     /// <summary>Conservative owned scratch and workspace metadata bytes, excluding the shared pattern.</summary>
     public long ReservedBytes => MetadataBytes + Capacity.RequiredBytes + PairStorageBytes;
 
-    internal RegexWorkspace(RegexPattern pattern, RegexWorkspaceOptions options)
+    internal RegexWorkspace(RegexPattern pattern, RegexWorkspaceOptions options, bool interpreterOnly = false)
     {
         _pattern = pattern;
         _allowGrowth = options.AllowGrowth;
+        _interpreterOnly = interpreterOnly;
         if (!TryReserve(options.InitialCapacity, pattern.MatchLimits.MaxWorkspaceBytes, initial: true))
         {
             throw new RegexExecutionException(new(RegexExecutionFailureCode.WorkspaceLimitExceeded, 0, 0));
@@ -129,7 +133,7 @@ public sealed class RegexWorkspace : IDisposable
                 throw new ArgumentOutOfRangeException(nameof(startAt), "XSD operations require whole-value membership at zero.");
             }
 
-            if (operation == SearchOperation.Captures && _pattern.Executor is PosixWorkspaceExecutor { NoSub: true })
+            if (operation == SearchOperation.Captures && _pattern.InterpreterExecutor is PosixWorkspaceExecutor { NoSub: true })
             {
                 throw new NotSupportedException("NoSub disables generic capture retrieval.");
             }
@@ -146,7 +150,7 @@ public sealed class RegexWorkspace : IDisposable
             }
             RegexWorkspaceCapacity required;
             try
-            { required = _pattern.Executor.GetRequiredCapacity(operation); }
+            { required = _interpreterOnly ? _pattern.InterpreterCapacity(operation) : _pattern.Executor.GetRequiredCapacity(operation); }
             catch (OverflowException)
             { return AdmissionFailure(RegexExecutionFailureCode.WorkspaceCapacityExceeded, startAt, operation, groups); }
             if (ReservedBytes > maxWorkspaceBytes)
@@ -179,7 +183,8 @@ public sealed class RegexWorkspace : IDisposable
             {
                 state.PrevalidatedCleanSubject = true;
             }
-            var status = _pattern.Executor.Search<TUnit, TReader>(input, startAt, operation, ref state, groups, out match);
+            var status = (_interpreterOnly ? _pattern.InterpreterExecutor : _pattern.Executor)
+                .Search<TUnit, TReader>(input, startAt, operation, ref state, groups, out match);
             if (status == RegexSearchStatus.Match && state.ValidatedCleanSubject && input.Length >= 64)
             {
                 if (!state.PrevalidatedCleanSubject)
@@ -230,7 +235,7 @@ public sealed class RegexWorkspace : IDisposable
         Enter();
         try
         {
-            if (_pattern.Executor is not PosixWorkspaceExecutor adapter)
+            if (_pattern.InterpreterExecutor is not PosixWorkspaceExecutor adapter)
             {
                 throw new ArgumentException("RegExec requires a POSIX workspace.");
             }

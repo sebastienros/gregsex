@@ -35,7 +35,7 @@ public class CompiledShapeBenchmarks
 
     public static readonly string[] Engines =
     [
-        "gregsex-core", "gregsex-core-auto", "gregsex-core-compiled", "gregsex-core-codegen", "bcl-interpreted", "bcl-compiled",
+        "gregsex-core", "gregsex-core-auto", "gregsex-core-kernels", "gregsex-core-codegen", "bcl-interpreted", "bcl-compiled",
     ];
 
     [ParamsSource(nameof(Scenarios))]
@@ -47,7 +47,7 @@ public class CompiledShapeBenchmarks
         {
             foreach (var engine in Engines)
             {
-                if (engine != "gregsex-core-compiled" || GregsEx.Benchmarks.Acceleration.Corpus.CoreEngine.TryCompile(pattern, out _))
+                if (engine != "gregsex-core-kernels" || GregsEx.Benchmarks.Acceleration.Corpus.CoreEngine.TryCompile(pattern, out _))
                 {
                     yield return new ShapeScenario(name, pattern, engine);
                 }
@@ -111,9 +111,9 @@ public class CompiledShapeBenchmarks
         var mode = engine is "gregsex-core" or "gregsex-core-codegen" ? RegexExecutionMode.Interpreted : RegexExecutionMode.Auto;
         var limits = new RegexMatchLimits(20_000_000_000L, 1L << 30);
         var parsed = RegexPattern.Parse(pattern, new RegularCoreProfile(), new RegexCompileOptions(RegexInputKind.Utf16, mode, defaultMatchLimits: limits));
-        if (engine == "gregsex-core-compiled")
+        if (engine == "gregsex-core-kernels")
         {
-            parsed = parsed.Compile();
+            parsed = parsed.WithInterpretedKernels();
         }
 
         if (engine == "gregsex-core-codegen")

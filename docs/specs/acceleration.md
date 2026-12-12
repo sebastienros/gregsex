@@ -8,10 +8,11 @@ and resource behavior. They change execution strategy, not semantics.
 | Mode | Selection |
 | --- | --- |
 | `Interpreted` | Reference flavor executors, without semantic accelerators |
-| `Auto` | Eligible literal, one-pass, bounded-backtracking, lazy-DFA, and table strategies; optional guarded compilation |
+| `Auto` (default) | Eligible literal, one-pass, bounded-backtracking, lazy-DFA, and table strategies; interpreted kernels over the lowered plan |
 
-`RegexExecutionBackend` has two values. Non-emitting accelerators report
-`Interpreted`; runtime-compiled and source-generated kernels report `Compiled`.
+`RegexExecutionBackend` has two values. Every run-time tier, interpreted kernels
+included, reports `Interpreted`: no code is generated at run time. Only
+source-generated kernels report `Compiled`.
 Internal `AcceleratorKind` identifies the selected strategy for tests.
 
 `IAcceleratedExecutor : IRegularExecutor` exposes `Kind` and `Reference`.
@@ -25,12 +26,24 @@ the original input/start/operation on `Reference` without resetting its budget.
 Limits, cancellation, timeouts, capacity failures, and invalid input never become
 `NoMatch`. Test forced acceleration, reference execution, fallback, and limits.
 
-## Compiled backend
+## Kernel tier
 
-The public [compilation boundary](compilation.md) is strict; `Compile()` does not
-silently return interpretation. A null result from
-`CompileFast<TDelegate>(ifFastFailedReturnNull: true)` is known ineligibility;
-defective trees, invalid IL, and resource exhaustion remain failures.
+The [kernel tiers](compilation.md) share one plan and one `CoreKernel` contract.
+`KernelPlanner` lowers eligible UTF-16 programs to a `CoreKernelPlan` within
+`LoweringLimits` (8192 nodes, nesting 64, an estimated kernel size of 256 KiB);
+a declined plan is known ineligibility, never an error. Auto plans on a
+pattern's first need and attaches `CoreKernelInterpreter` kernels for a lowered
+plan; the source generator emits
+the same plan as C#. Kernel implementation lives in `Execution/Compiled/` and the
+public binding (`WithGeneratedKernels`) in `Public/Kernels/`.
+
+The kernel executors keep admission, validation, budgets, cancellation,
+deadlines and output publication; the kernel is a pure function of its span
+arguments. Kernel work is charged in place of the interpreter's, bounded per
+search by a step allowance proportional to the subject; an exhausted allowance,
+a stack overflow, an unmodelled subject, or a workspace without the kernel stack
+re-enters the interpreter with the original budget. Interpreted-kernel
+construction failures other than known ineligibility are defects and propagate.
 
 `Utf16SearchKernel` and `ByteSearchKernel` use direct `ReadOnlySpan<char|byte>`,
 `startAt`, `SearchOperation`, `ref RunState`, `Span<RegexCapture>`, and
@@ -38,26 +51,10 @@ defective trees, invalid IL, and resource exhaustion remain failures.
 boxing, input copies, or captured subject/workspace is permitted. Closures retain
 immutable plan data only.
 
-`ICompiledPlanLowering.TryLower` receives `LoweringLimits`. Defaults bound nodes
-to 8192, nesting to 64, and estimated code to 256 KiB before FEC runs.
-Compiler implementation lives in `Execution/Compiled/` and public entry points
-in `Public/Compilation/`.
-
-Auto compilation requires dynamic-code support and the
-`GregsEx.RuntimeCompilation.Auto` AppContext switch. Package build assets enable
-the switch only for untrimmed JIT applications. Absent means false; trimmed and
-NativeAOT consumers keep safe interpreted/accelerated execution.
-
-FEC 5.4.1 is an internal private source dependency. No public FEC API, FEC DLL,
-or transitive FEC dependency ships. Its MIT notice is distributed in
-`THIRD-PARTY-NOTICES.txt`. `Compile()` is explicitly trim-unsafe, not proof that
-arbitrary FEC reflection metadata survives trimming.
-
-Lowering fixtures cover span/ref/out parameters, loops, branches, and helper
-calls. Use value-returning helpers rather than ref-returning span indexers in
-expression trees. Lower loops with void labels and explicit result variables:
-a discarded value-typed loop can produce invalid FEC IL that fails only at first
-invocation. Every lowered shape needs a first-invocation test.
+Differential tests force the kernel tier for every flavor and compare it with
+the Interpreted reference, including step budgets, cancellation, deadlines,
+capacity and steady-state allocation. Every opcode needs coverage in both the
+interpreter and the emitter's output.
 
 ## Measurement
 
@@ -70,5 +67,5 @@ cohort. Results between those bounds are informational.
 Use BenchmarkDotNet with `MemoryDiagnoser` and `ShortRunJob`. Compare equivalent
 operations against the interpreted baseline, BCL interpreted/compiled/generated
 variants on the shared ECMAScript subset.
-Missing comparators are gaps, not fabricated results. Measure tree construction,
-delegate compilation, first use, warmed execution, and retained memory separately.
+Missing comparators are gaps, not fabricated results. Measure kernel
+construction, first use, warmed execution, and retained memory separately.

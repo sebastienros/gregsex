@@ -9,7 +9,7 @@ namespace GregsEx.Execution.Compiled;
 // not model re-enters the interpreter unchanged: byte subjects, surrogates in UTF mode (the interpreter owns validation
 // diagnostics and scalar decoding), invalid arguments, match ceilings the kernel cannot honour, exhausted work budgets and
 // abandoned backtracking.
-internal sealed class Pcre2CompiledExecutor : IRegularExecutor
+internal sealed class Pcre2CompiledExecutor : IRegularExecutor, IKernelExecutor
 {
     private const long StepsPerUnit = 32;
     private const long StepsBase = 16384;
@@ -22,7 +22,11 @@ internal sealed class Pcre2CompiledExecutor : IRegularExecutor
     private readonly long _ceilingWork;
     private readonly bool _depthOk;
 
-    internal CompiledKernelBudget.Lease? Lease { get; init; }
+    // Bytes the interpreted kernels retain; zero for source-generated kernels, which are static code.
+    public long KernelBytes { get; init; }
+    // Whether the kernels are source-generated code (the Compiled backend) rather than an interpreted plan.
+    public bool Generated { get; init; }
+    IRegularExecutor IKernelExecutor.Fallback => _fallback;
     internal Pcre2WorkspaceExecutor Interpreter => _fallback;
 
     internal Pcre2CompiledExecutor(Pcre2WorkspaceExecutor fallback, CoreKernel plainKernel, CoreKernel captureKernel)
@@ -60,7 +64,7 @@ internal sealed class Pcre2CompiledExecutor : IRegularExecutor
         }
 
         var chars = MemoryMarshal.Cast<TUnit, char>(input);
-        if (_utf && chars.IndexOfAnyInRange('\uD800', '\uDFFF') >= 0)
+        if (_utf && GregsEx.Text.SurrogateSearch.IndexOfAny(chars) >= 0)
         {
             return _fallback.Search<TUnit, TReader>(input, startAt, operation, ref state, groups, out match);
         }

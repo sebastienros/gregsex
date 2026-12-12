@@ -38,7 +38,6 @@ public partial class ReleaseAllocationBenchmarks
     [GlobalSetup]
     public void Setup()
     {
-        AppContext.SetSwitch("GregsEx.RuntimeCompilation.Auto", true);
         var opts = new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Auto);
         var coreAuto = RegexPattern.Parse("((a)|b)+c", new RegularCoreProfile(), opts);
         var ecmaAuto = RegexPattern.Parse("((a)|b)+c", new EcmaScriptProfile(), opts);

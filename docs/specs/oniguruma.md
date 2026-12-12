@@ -186,11 +186,11 @@ tests, and a look-around over an ignore-case class leaves out the class's spelli
 whose unit next to the position (the first ahead, the last behind) is in the class, since they hold only where it does.
 NativeAOT compatible: no runtime code generation.
 
-### Compiled kernels
+### Kernels
 
-`OnigurumaPattern.Compile()` and `[GeneratedPattern(pattern, OnigurumaOptions)]` on a `static partial OnigurumaPattern`
-method lower the analysed parse tree (renumbered and possessified as the compiler sees it) to the shared compiled
-kernel ([compilation.md](compilation.md)), with the interpreter's required-literal/required-units, prefix and
+Auto (`OnigurumaCompileOptions.ExecutionMode`, the default) and `[GeneratedPattern(pattern, OnigurumaOptions)]` on a
+`static partial OnigurumaPattern` method lower the analysed parse tree (renumbered and possessified as the compiler
+sees it) to the shared kernel plan ([compilation.md](compilation.md)), interpreted at run time or emitted as C#, with the interpreter's required-literal/required-units, prefix and
 minimum-length prefilters, and its matching-time pruning: an alternative (or optional group, or loop iteration) is
 skipped when its first units exclude the unit at the position, with no choice point when the other branch cannot
 start either; a greedy run is possessive when nothing its continuation can start with (through optional groups,

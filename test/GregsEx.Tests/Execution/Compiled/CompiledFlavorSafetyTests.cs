@@ -33,10 +33,10 @@ public class CompiledFlavorSafetyTests
     public void CompiledReportsItsBackendAndLeavesTheSourceInterpreted(string flavor)
     {
         var interpreted = Interpreted(flavor);
-        var compiled = interpreted.Compile();
-        Assert.Equal(RegexExecutionBackend.Compiled, compiled.ExecutionBackend);
+        var compiled = interpreted.WithInterpretedKernels();
+        Assert.True(compiled.HasKernels);
         Assert.Equal(RegexExecutionBackend.Interpreted, interpreted.ExecutionBackend);
-        Assert.Same(compiled, compiled.Compile());
+        Assert.Same(compiled, compiled.WithInterpretedKernels());
     }
 
     // Tier-0 code can allocate before the JIT promotes a hot method, so a steady-state allocation is the minimum over rounds.
@@ -69,7 +69,7 @@ public class CompiledFlavorSafetyTests
     [MemberData(nameof(Flavors))]
     public void MatchingAllocatesNothing(string flavor)
     {
-        var compiled = Interpreted(flavor).Compile();
+        var compiled = Interpreted(flavor).WithInterpretedKernels();
         var space = compiled.CreateWorkspace();
         var text = Text(200);
         var groups = new RegexCapture[compiled.GroupCount];
@@ -84,7 +84,7 @@ public class CompiledFlavorSafetyTests
     {
         var text = Text(40);
         var oracle = Interpreted(flavor).CreateWorkspace();
-        var compiledSpace = Interpreted(flavor).Compile().CreateWorkspace();
+        var compiledSpace = Interpreted(flavor).WithInterpretedKernels().CreateWorkspace();
         foreach (var work in new long[] { 1, 2, 5, 17, 100, 400, 1000, 5000, 20000, 100000, 10_000_000 })
         {
             var options = new RegexMatchOptions { Limits = new RegexMatchLimits(work, 1 << 20) };
@@ -104,7 +104,7 @@ public class CompiledFlavorSafetyTests
     [MemberData(nameof(Flavors))]
     public void ACancelledTokenAbortsACompiledRun(string flavor)
     {
-        var space = Interpreted(flavor).Compile().CreateWorkspace();
+        var space = Interpreted(flavor).WithInterpretedKernels().CreateWorkspace();
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
         Assert.Equal(RegexSearchStatus.Cancelled, space.Find(Text(2000), 0, out _, new RegexMatchOptions { CancellationToken = cancelled.Token }));
@@ -118,7 +118,7 @@ public class CompiledFlavorSafetyTests
     public void TinyTimeoutAbortsACompiledScanWithTimedOut(string flavor)
     {
         var text = Text(200_000);
-        var space = Interpreted(flavor).Compile().CreateWorkspace();
+        var space = Interpreted(flavor).WithInterpretedKernels().CreateWorkspace();
         Assert.Equal(RegexSearchStatus.TimedOut, space.Find(text, 0, out _, new RegexMatchOptions { Timeout = TimeSpan.FromTicks(1) }));
         Assert.Equal(RegexSearchStatus.Match, space.Find(text, 0, out _, new RegexMatchOptions { Timeout = TimeSpan.FromMinutes(1) }));
     }
@@ -127,7 +127,7 @@ public class CompiledFlavorSafetyTests
     [MemberData(nameof(Flavors))]
     public async Task OneCompiledPatternServesConcurrentWorkspaces(string flavor)
     {
-        var compiled = Interpreted(flavor).Compile();
+        var compiled = Interpreted(flavor).WithInterpretedKernels();
         var text = Text(50);
         Interpreted(flavor).CreateWorkspace().Find(text, 0, out var expected);
         await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() =>
@@ -143,19 +143,10 @@ public class CompiledFlavorSafetyTests
 
     [Theory]
     [MemberData(nameof(Flavors))]
-    public void CompiledPatternsReserveFromTheProcessWideKernelBudget(string flavor)
+    public void KernelBytesAreChargedToThePattern(string flavor)
     {
-        // Other tests' compiled patterns release their reservations from finalizers at any time, so retry the observation.
-        var reserved = false;
-        RegexPattern compiled = null!;
-        for (var attempt = 0; attempt < 50 && !reserved; attempt++)
-        {
-            var before = GregsEx.Execution.Compiled.CompiledKernelBudget.LiveBytes;
-            compiled = Interpreted(flavor).Compile();
-            reserved = GregsEx.Execution.Compiled.CompiledKernelBudget.LiveBytes > before;
-        }
-        Assert.True(reserved);
-        GC.KeepAlive(compiled);
+        var interpreted = Interpreted(flavor);
+        Assert.True(interpreted.WithInterpretedKernels().RetainedBytes > interpreted.RetainedBytes);
     }
 
     [Theory]
@@ -175,7 +166,7 @@ public class CompiledFlavorSafetyTests
         var expected = Make().CreateWorkspace().Find(text, 0, out var expectedRange);
         RegexPattern compiled;
         try
-        { compiled = Make().Compile(); }
+        { compiled = Make().WithInterpretedKernels(); }
         catch (NotSupportedException) { return; }
         var actual = compiled.CreateWorkspace().Find(text, 0, out var actualRange);
         Assert.Equal(expected, actual);

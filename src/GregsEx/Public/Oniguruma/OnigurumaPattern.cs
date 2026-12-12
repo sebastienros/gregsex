@@ -1,6 +1,5 @@
 #nullable enable
 using System.ComponentModel;
-using System.Diagnostics.CodeAnalysis;
 using GregsEx.Contracts.Acceleration;
 using GregsEx.Execution.Compiled;
 using GregsEx.Flavors.Oniguruma;
@@ -18,10 +17,35 @@ public sealed class OnigurumaPattern
     internal string Source { get; }
     internal OnigurumaCompileOptions CompileOptions { get; }
 
-    // Lowered kernels (Compile or the source generator), or null: the interpreter then serves every search.
-    internal CoreKernel? PlainKernel { get; }
-    internal CoreKernel? CaptureKernel { get; }
-    private readonly CompiledKernelBudget.Lease? _lease;
+    // Kernels over the lowered plan (interpreted ones Auto attaches, or source-generated ones), or null: the matcher then
+    // serves every search. Null in _kernels while Auto's are still to be planned: the first search that may run them
+    // plans them once (see ResolveKernels), so a parse, or a pattern a scanner never reaches, pays nothing for planning.
+    private Kernels? _kernels;
+    private readonly bool _generated;
+
+    private sealed class Kernels(CoreKernel? plain, CoreKernel? capture)
+    {
+        internal static readonly Kernels None = new(null, null);
+        internal CoreKernel? Plain { get; } = plain;
+        internal CoreKernel? Capture { get; } = capture;
+    }
+
+    internal CoreKernel? PlainKernel => (Volatile.Read(ref _kernels) ?? ResolveKernels()).Plain;
+    internal CoreKernel? CaptureKernel => (Volatile.Read(ref _kernels) ?? ResolveKernels()).Capture;
+
+    // Whether kernels (interpreted or generated) run this pattern's searches in front of the matcher. Plans Auto's kernels
+    // if they are still to be planned.
+    internal bool HasKernels => PlainKernel is not null;
+
+    // Whether the kernels are settled: false only while Auto's are still to be planned. For tests.
+    internal bool KernelsPlanned => Volatile.Read(ref _kernels) is not null;
+
+    // Planning is deterministic, so concurrent first uses agree; the first to publish wins.
+    private Kernels ResolveKernels()
+    {
+        var kernels = OnigCompiledSearch.TryCreateKernels(this, out var plain, out var capture, out _) ? new Kernels(plain, capture) : Kernels.None;
+        return Interlocked.CompareExchange(ref _kernels, kernels, null) ?? kernels;
+    }
 
     /// <summary>The syntax and data identity.</summary>
     public OnigurumaProfile Profile { get; }
@@ -29,8 +53,11 @@ public sealed class OnigurumaPattern
     /// <summary>The number of captures including group zero.</summary>
     public int GroupCount => Program.GroupCount;
 
-    /// <summary>Whether searches run generated code (after <see cref="Compile"/> or from the source generator) or the interpreter.</summary>
-    public RegexExecutionBackend ExecutionBackend => PlainKernel is null ? RegexExecutionBackend.Interpreted : RegexExecutionBackend.Compiled;
+    /// <summary>
+    /// Compiled when kernels the source generator emitted run the searches; otherwise Interpreted, including Auto's
+    /// interpreted kernels, since no code is generated at run time.
+    /// </summary>
+    public RegexExecutionBackend ExecutionBackend => _generated ? RegexExecutionBackend.Compiled : RegexExecutionBackend.Interpreted;
 
     private OnigurumaPattern(OnigProgram program, OnigurumaProfile profile, string source, OnigurumaCompileOptions options)
     {
@@ -39,63 +66,53 @@ public sealed class OnigurumaPattern
         Source = source;
         CompileOptions = options;
         MatchLimits = options.DefaultMatchLimits;
+        _kernels = options.ExecutionMode == RegexExecutionMode.Auto ? null : Kernels.None;
     }
 
-    private OnigurumaPattern(OnigurumaPattern source, CoreKernel plain, CoreKernel capture, CompiledKernelBudget.Lease? lease)
+    private OnigurumaPattern(OnigurumaPattern source, CoreKernel plain, CoreKernel capture, bool generated)
     {
         Program = source.Program;
         Profile = source.Profile;
         Source = source.Source;
         CompileOptions = source.CompileOptions;
         MatchLimits = source.MatchLimits;
-        PlainKernel = plain;
-        CaptureKernel = capture;
-        _lease = lease;
+        _kernels = new Kernels(plain, capture);
+        _generated = generated;
     }
 
-    /// <summary>
-    /// Returns an immutable pattern whose matching loop is generated code. Results, captures and limits equal the
-    /// interpreter's; subjects the generated code does not model (surrogates) and searches with options fall back to it.
-    /// </summary>
-    /// <exception cref="PlatformNotSupportedException">The runtime cannot generate code.</exception>
-    /// <exception cref="NotSupportedException">The pattern uses a construct the lowering does not model or exceeds its bounds.</exception>
-    [RequiresDynamicCode(CompilationContract.RequiresDynamicCodeMessage)]
-    [RequiresUnreferencedCode(CompilationContract.RequiresUnreferencedCodeMessage)]
-    public OnigurumaPattern Compile()
+    // The kernel tier on demand, whatever the options' execution mode: this pattern when it already runs kernels, else a
+    // pattern with interpreted kernels. Throws NotSupportedException with the planner's reason when the pattern is not
+    // lowered, so differential tests and benchmarks can tell an ineligible pattern from a kernel-backed one.
+    internal OnigurumaPattern WithInterpretedKernels()
     {
-        if (!CompilationContract.IsRuntimeCompilationAvailable)
-        {
-            throw new PlatformNotSupportedException(CompilationContract.RequiresDynamicCodeMessage);
-        }
-
         if (PlainKernel is not null)
         {
             return this;
         }
 
-        if (!OnigCompiledSearch.TryCompile(this, out var plain, out var capture, out var lease, out var reason))
+        if (!OnigCompiledSearch.TryCreateKernels(this, out var plain, out var capture, out var reason))
         {
             throw new NotSupportedException(reason);
         }
 
-        return new(this, plain!, capture!, lease);
+        return new(this, plain!, capture!, generated: false);
     }
 
     /// <summary>
-    /// Wraps kernels emitted by the GregsEx source generator, as <see cref="Compile"/> would. The kernels must have been
-    /// generated for this exact pattern and profile; the source generator guarantees that, and a kernel generated by a
-    /// different generator/library revision is ignored (the interpreted pattern is returned). Needs no runtime code
-    /// generation and is compatible with trimming and NativeAOT.
+    /// Wraps kernels emitted by the GregsEx source generator in place of Auto's interpreted kernels. The kernels must have
+    /// been generated for this exact pattern and profile; the source generator guarantees that, and a kernel generated by a
+    /// different generator/library revision is ignored (this pattern is returned). Needs no runtime code generation and is
+    /// compatible with trimming and NativeAOT.
     /// </summary>
-    /// <exception cref="NotSupportedException">The pattern already has compiled kernels.</exception>
+    /// <exception cref="NotSupportedException">The pattern already has generated kernels.</exception>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public OnigurumaPattern WithGeneratedKernels(ulong fingerprint, CoreKernel plain, CoreKernel capture)
     {
         ArgumentNullException.ThrowIfNull(plain);
         ArgumentNullException.ThrowIfNull(capture);
-        if (PlainKernel is not null)
+        if (_generated)
         {
-            throw new NotSupportedException("This pattern already has compiled or generated kernels.");
+            throw new NotSupportedException("This pattern already has generated kernels.");
         }
 
         if (!OnigKernelPlan.TryPlan(Source, Profile, CompileOptions.Limits, LoweringLimits.Default, out var plan, out _, out _)
@@ -104,7 +121,7 @@ public sealed class OnigurumaPattern
             return this;
         }
 
-        return new(this, plain, capture, null);
+        return new(this, plain, capture, generated: true);
     }
 
     /// <summary>Parses a pattern, throwing <see cref="RegexParseException"/> on a diagnostic.</summary>
@@ -149,6 +166,7 @@ public sealed class OnigurumaPattern
             var source = pattern.ToString();
             var program = OnigCompiler.Compile(source, inline,
                 (flags & OnigurumaOptions.CaptureGroup) != 0, (flags & OnigurumaOptions.DontCaptureGroup) != 0, options.Limits);
+            // Auto's interpreted kernels are planned on first use, not here.
             result = new OnigurumaPattern(program, profile, source, options);
             return true;
         }
@@ -187,7 +205,8 @@ public sealed class OnigurumaPattern
     /// </summary>
     public bool IsMatch(ReadOnlySpan<char> input)
     {
-        var status = CreateWorkspace().IsMatch(input);
+        // One search: the matcher alone, without allocating a kernel stack (see RegexPattern.OneShotCapacity).
+        var status = new OnigurumaWorkspace(this, kernels: false).IsMatch(input);
         if (status == RegexSearchStatus.LimitExceeded)
         {
             throw new RegexExecutionException(new RegexExecutionFailure(RegexExecutionFailureCode.WorkLimitExceeded, 0, 0));

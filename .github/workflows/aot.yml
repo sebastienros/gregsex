@@ -35,22 +35,6 @@ jobs:
           dotnet publish test/GregsEx.AotSmoke/GregsEx.AotSmoke.csproj -c Release -r linux-x64 -p:PublishAot=true -p:TreatWarningsAsErrors=true -p:IlcTreatWarningsAsErrors=true -o artifacts/aot-smoke
           ./artifacts/aot-smoke/GregsEx.AotSmoke
 
-      - name: Verify explicit Compile() surfaces IL3050 and IL2026 when unsuppressed
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p artifacts
-          dotnet build test/GregsEx.AotDiagnostics/GregsEx.AotDiagnostics.csproj -c Release -t:Rebuild -r linux-x64 -p:DiagnosticMode=Unsuppressed -p:PublishAot=true 2>&1 | tee artifacts/aot-diag.log
-          grep -q "warning IL3050" artifacts/aot-diag.log
-          grep -q "warning IL2026" artifacts/aot-diag.log
-
-      - name: Publish and run NativeAOT negative runtime guard fixture
-        shell: bash
-        run: |
-          set -euo pipefail
-          dotnet publish test/GregsEx.AotDiagnostics/GregsEx.AotDiagnostics.csproj -c Release -r linux-x64 -p:PublishAot=true -p:TreatWarningsAsErrors=true -p:IlcTreatWarningsAsErrors=true -o artifacts/aot-diagnostics
-          ./artifacts/aot-diagnostics/GregsEx.AotDiagnostics
-
       - name: Publish and run trimmed JIT smoke
         shell: bash
         run: |

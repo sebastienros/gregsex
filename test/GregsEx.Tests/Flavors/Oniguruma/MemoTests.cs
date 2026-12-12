@@ -9,7 +9,9 @@ public class MemoTests
 {
     private const string Words = "x|exec|w|words|ww|quotewords|v|val|q|single|qq|double|s|scalar|a|array|h|hash|f|function|c|closure|b|blackslash|regexp|substr|trans|codes|p|path";
 
-    private static OnigurumaPattern Pattern(string source) => OnigurumaPattern.Parse(source, RegexProfiles.OnigurumaTextMate);
+    // The memo belongs to the matcher: Interpreted keeps Auto's kernels out of the searches under test.
+    private static OnigurumaPattern Pattern(string source) => OnigurumaPattern.Parse(source, RegexProfiles.OnigurumaTextMate,
+        new OnigurumaCompileOptions(executionMode: RegexExecutionMode.Interpreted));
 
     [Fact]
     public void AmbiguousStarsStayPolynomial()
@@ -113,7 +115,7 @@ public class MemoTests
     {
         // All the backtracking is inside the look-ahead, which has no memo slots: handing the search to the interpreter
         // early would repeat the kernel's work, and here run out of it where the kernel finishes.
-        var compiled = Pattern(@"b?(?=(?:a|b)*;)").Compile();
+        var compiled = Pattern(@"b?(?=(?:a|b)*;)").WithInterpretedKernels();
         Assert.Equal(RegexSearchStatus.Match, compiled.CreateWorkspace().IsMatch(new string('a', 3300) + " ;"));
     }
 #endif

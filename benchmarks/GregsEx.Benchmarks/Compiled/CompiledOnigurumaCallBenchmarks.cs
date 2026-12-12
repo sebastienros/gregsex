@@ -11,7 +11,7 @@ public sealed record OnigurumaCallScenario(string Name, string Engine)
 /// <summary>
 /// The C# grammar's subexpression-call patterns (every VS Code C# pattern holding <c>\g&lt;name&gt;</c>: declarations, casts,
 /// <c>new</c>, parameters, with recursive type_name/type_args/tuple groups), each driven over the fixture's C# lines the way a
-/// tokenizer drives lastIndex (every match from successive positions), through the interpreter, <c>Compile()</c> and
+/// tokenizer drives lastIndex (every match from successive positions), through the interpreter, interpreted kernels and
 /// <c>[GeneratedPattern]</c>; and the whole set as one <see cref="OnigurumaScanner"/>. Setup cross-checks every engine's
 /// checksum against the interpreter. <c>GREGSEX_CALL_CORPUS</c> names a source file whose first 20,000 lines replace the
 /// fixture's lines (TextMateSharp's <c>bigfile.cs</c>, say).
@@ -21,7 +21,7 @@ public sealed record OnigurumaCallScenario(string Name, string Engine)
 [Config(typeof(ShapeConfig))]
 public class CompiledOnigurumaCallBenchmarks
 {
-    public static readonly string[] Engines = ["interpreted", "compiled", "codegen"];
+    public static readonly string[] Engines = ["interpreted", "kernels", "codegen"];
 
     private static readonly Lazy<(List<(string Rule, string Pattern)> Patterns, string[] Lines)> Fixture = new(Load);
 
@@ -69,8 +69,9 @@ public class CompiledOnigurumaCallBenchmarks
 
         var rule = Fixture.Value.Patterns.First(p => Short(p.Rule) == Scenario.Name).Rule;
         var pattern = Create(Scenario.Engine, rule);
-        var expectedBackend = Scenario.Engine == "interpreted" ? RegexExecutionBackend.Interpreted : RegexExecutionBackend.Compiled;
-        if (pattern.ExecutionBackend != expectedBackend)
+        // Interpreted kernels generate no code and report Interpreted; only generated kernels report Compiled.
+        var expectedBackend = Scenario.Engine == "codegen" ? RegexExecutionBackend.Compiled : RegexExecutionBackend.Interpreted;
+        if (pattern.ExecutionBackend != expectedBackend || pattern.HasKernels != (Scenario.Engine != "interpreted"))
         {
             throw new InvalidOperationException($"{Scenario}: backend is {pattern.ExecutionBackend}.");
         }
@@ -131,8 +132,10 @@ public class CompiledOnigurumaCallBenchmarks
             return GeneratedOnigurumaCallShapes.Map[rule]();
         }
 
-        var pattern = OnigurumaPattern.Parse(Fixture.Value.Patterns.First(p => p.Rule == rule).Pattern, RegexProfiles.OnigurumaTextMate);
-        return engine == "compiled" ? pattern.Compile() : pattern;
+        // Auto is the default; the "interpreted" engine names the reference matcher, and "kernels" adds the kernel tier to it.
+        var pattern = OnigurumaPattern.Parse(Fixture.Value.Patterns.First(p => p.Rule == rule).Pattern, RegexProfiles.OnigurumaTextMate,
+            new OnigurumaCompileOptions(OnigurumaCompileOptions.TextMate.Limits, executionMode: RegexExecutionMode.Interpreted));
+        return engine == "kernels" ? pattern.WithInterpretedKernels() : pattern;
     }
 
     private static (List<(string, string)>, string[]) Load()

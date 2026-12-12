@@ -1,4 +1,5 @@
 #nullable enable
+using GregsEx.Contracts;
 using GregsEx.Flavors.XPath.Host;
 
 namespace GregsEx;
@@ -26,7 +27,7 @@ public static class XsdFunctions
         }
 
         var parsed = RegexPattern.Parse(pattern, new XsdProfile(unicodeVersion), compile);
-        var capacity = parsed.BooleanCapacity;
+        var capacity = parsed.InterpreterCapacity(SearchOperation.Boolean);
         var resolved = match.Resolve(parsed.MatchLimits);
         var workspaceBytes = checked(RegexWorkspace.MetadataBytes + capacity.RequiredBytes);
         if (workspaceBytes > resolved.MaxWorkspaceBytes)
@@ -34,7 +35,7 @@ public static class XsdFunctions
             throw new RegexExecutionException(new(RegexExecutionFailureCode.WorkspaceLimitExceeded, 0, 0, workspaceBytes));
         }
 
-        using var workspace = parsed.CreateWorkspace(new(capacity));
+        using var workspace = parsed.CreateOneShotWorkspace(SearchOperation.Boolean);
         return workspace.IsMatch(lexicalValue, options: match) switch
         {
             RegexSearchStatus.Match => true,

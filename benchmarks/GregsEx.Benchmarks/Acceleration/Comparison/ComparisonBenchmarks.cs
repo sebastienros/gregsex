@@ -35,7 +35,7 @@ public static class CuratedCases
 
     public static readonly string[] Engines =
     [
-        "gregsex-core", "gregsex-core-auto", "gregsex-core-compiled", "gregsex-ecma", "gregsex-pcre2", "gregsex-posix",
+        "gregsex-core", "gregsex-core-auto", "gregsex-core-kernels", "gregsex-ecma", "gregsex-pcre2", "gregsex-posix",
         "bcl-interpreted", "bcl-compiled", "bcl-sourcegen", "bcl-ecma-interpreted", "bcl-ecma-compiled",
     ];
 

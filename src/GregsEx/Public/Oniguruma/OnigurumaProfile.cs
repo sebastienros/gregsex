@@ -71,11 +71,24 @@ public sealed record OnigurumaCompileOptions
     /// <summary>Work (backtracks per match attempt, Oniguruma's retry limit) and workspace ceilings.</summary>
     public RegexMatchLimits DefaultMatchLimits { get; }
 
+    /// <summary>
+    /// Execution preference: Auto (the default) runs interpreted kernels over the lowered plan where the pattern is
+    /// lowered; Interpreted runs only the reference matcher. Neither generates code.
+    /// </summary>
+    public RegexExecutionMode ExecutionMode { get; }
+
     /// <summary>Creates options; omitted values use finite defaults.</summary>
-    public OnigurumaCompileOptions(RegexCompileLimits? limits = null, RegexMatchLimits? defaultMatchLimits = null)
+    public OnigurumaCompileOptions(RegexCompileLimits? limits = null, RegexMatchLimits? defaultMatchLimits = null,
+        RegexExecutionMode executionMode = RegexExecutionMode.Auto)
     {
+        if (!Enum.IsDefined(executionMode))
+        {
+            throw new ArgumentOutOfRangeException(nameof(executionMode));
+        }
+
         Limits = limits ?? new RegexCompileLimits();
         DefaultMatchLimits = defaultMatchLimits ?? new RegexMatchLimits();
+        ExecutionMode = executionMode;
     }
 
     /// <summary>

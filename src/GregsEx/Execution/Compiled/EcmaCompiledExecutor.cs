@@ -8,7 +8,7 @@ namespace GregsEx.Execution.Compiled;
 // ECMAScript executor backed by a lowered kernel. Like CompiledRegularExecutor, the kernel is a pure match function:
 // admission, start-boundary policy, limits and output stay observable-equal to the interpreter, and every case the
 // kernel does not model (invalid arguments, surrogate-pair boundaries, abandoned backtracking) re-enters it unchanged.
-internal sealed class EcmaCompiledExecutor : IRegularExecutor
+internal sealed class EcmaCompiledExecutor : IRegularExecutor, IKernelExecutor
 {
     private const long StepsPerUnit = 32;
     private const long StepsBase = 16384;
@@ -19,7 +19,11 @@ internal sealed class EcmaCompiledExecutor : IRegularExecutor
     private readonly int _groups;
     private readonly bool _unicode;
 
-    internal CompiledKernelBudget.Lease? Lease { get; init; }
+    // Bytes the interpreted kernels retain; zero for source-generated kernels, which are static code.
+    public long KernelBytes { get; init; }
+    // Whether the kernels are source-generated code (the Compiled backend) rather than an interpreted plan.
+    public bool Generated { get; init; }
+    IRegularExecutor IKernelExecutor.Fallback => _fallback;
     internal EcmaWorkspaceExecutor Interpreter => _fallback;
 
     internal EcmaCompiledExecutor(EcmaWorkspaceExecutor fallback, CoreKernel plainKernel, CoreKernel captureKernel)

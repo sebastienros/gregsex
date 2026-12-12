@@ -30,7 +30,7 @@ public class CompiledPcre2Benchmarks
         ("tok-anch", "anchored", "^(ERROR|WARN|INFO): [a-z ]+$"),
     ];
 
-    public static readonly string[] Engines = ["gregsex-pcre2", "gregsex-pcre2-compiled", "bcl-interpreted", "bcl-compiled"];
+    public static readonly string[] Engines = ["gregsex-pcre2", "gregsex-pcre2-kernels", "bcl-interpreted", "bcl-compiled"];
 
     [ParamsSource(nameof(Scenarios))]
     public Pcre2Scenario Scenario { get; set; } = null!;
@@ -129,9 +129,9 @@ public class CompiledPcre2Benchmarks
         var limits = new RegexMatchLimits(20_000_000_000L, 1L << 30);
         RegexProfile profile = new Pcre2Profile();
         var parsed = RegexPattern.Parse(pattern, profile, new RegexCompileOptions(RegexInputKind.Utf16, RegexExecutionMode.Interpreted, defaultMatchLimits: limits));
-        if (engine == "gregsex-pcre2-compiled")
+        if (engine == "gregsex-pcre2-kernels")
         {
-            parsed = parsed.Compile();
+            parsed = parsed.WithInterpretedKernels();
         }
 
         var ws = parsed.CreateWorkspace(new(parsed.CaptureCapacity, allowGrowth: true));

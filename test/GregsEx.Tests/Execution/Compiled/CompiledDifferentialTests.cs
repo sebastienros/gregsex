@@ -6,7 +6,7 @@ namespace GregsEx.Tests.Execution.Compiled;
 // Interpreted mode is the oracle: the compiled backend must reach the identical result for every operation.
 public class CompiledDifferentialTests
 {
-    // Patterns whose programs have no hand-written accelerated path, so Compile() lowers them.
+    // Patterns whose programs have no hand-written accelerated path, so the kernel planner lowers them.
     private static readonly string[] Patterns =
     [
         "(the|and|of) ([a-z]+)", "[a-z]+(ing|ed)", "(ERROR|WARN) ([a-z]+)", "(wi|ri)n[a-z]*", "t[a-z]*e", "(a|b)*c",
@@ -63,7 +63,7 @@ public class CompiledDifferentialTests
     private static RegexPattern? TryCompile(RegexPattern interpreted)
     {
         try
-        { return interpreted.Compile(); }
+        { return interpreted.WithInterpretedKernels(); }
         catch (NotSupportedException) { return null; }
     }
 
@@ -81,7 +81,7 @@ public class CompiledDifferentialTests
             return;
         }
 
-        Assert.Equal(RegexExecutionBackend.Compiled, compiled.ExecutionBackend);
+        Assert.True(compiled.HasKernels);
         var oracleSpace = oracle.CreateWorkspace();
         var space = compiled.CreateWorkspace();
         var expectedGroups = new RegexCapture[oracle.GroupCount];
