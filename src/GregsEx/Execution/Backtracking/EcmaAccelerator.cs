@@ -822,6 +822,7 @@ internal sealed class EcmaAccelerator
     internal readonly char EndTerminalChar;
     internal readonly string? RequiredLiteral;
     internal readonly int RequiredLiteralMinOffset;
+    internal readonly bool RequiredLiteralHasFixedOffset;
     // A hit at i admits exactly one candidate start, i - CandidateLiteralOffset.
     internal readonly string? CandidateLiteral;
     internal readonly int CandidateLiteralOffset;
@@ -1055,8 +1056,9 @@ internal sealed class EcmaAccelerator
         {
             RequiredLiteral = reqLit;
             RequiredLiteralMinOffset = reqMinOffset;
-            // Keep an existing prefix and avoid steering the search by a single common unit.
-            if (fixedOffset && !StartAnchoredNonMultiline && CandidateLiteral is null && reqLit!.Length >= 2)
+            RequiredLiteralHasFixedOffset = fixedOffset;
+            // A lookahead can extend the literal at offset zero. Otherwise keep an existing prefix.
+            if (fixedOffset && !StartAnchoredNonMultiline && (CandidateLiteral is null || reqMinOffset == 0) && reqLit!.Length >= 2)
             {
                 CandidateLiteral = reqLit;
                 CandidateLiteralOffset = reqMinOffset;
@@ -2932,19 +2934,33 @@ internal sealed class EcmaAccelerator
         ReadOnlySpan<int> minLengths, ReadOnlySpan<bool> hasAmbiguousRepeat,
         out string? reqLit, out int reqMinOffset, out bool fixedOffset)
     {
+        var sb = new ValueStringBuilder();
+        try
+        {
+            return FindRequiredLiteral(nodes, root, minLengths, hasAmbiguousRepeat, ref sb, out reqLit, out reqMinOffset, out fixedOffset);
+        }
+        finally
+        {
+            sb.Dispose();
+        }
+    }
+
+    private bool FindRequiredLiteral(
+        ReadOnlySpan<EcmaNode> nodes, int root, ReadOnlySpan<int> minLengths, ReadOnlySpan<bool> hasAmbiguousRepeat,
+        ref ValueStringBuilder sb, out string? reqLit, out int reqMinOffset, out bool fixedOffset)
+    {
         fixedOffset = false;
         reqLit = null;
         reqMinOffset = 0;
 
         var items = new List<int>();
         FlattenSequence(nodes, root, items);
-        if (items.Count < 2)
+        if (items.Count < 2 && nodes[root].Kind != EcmaNodeKind.Lookahead)
         {
             return false;
         }
 
         var minOffset = 0;
-        using var sb = new ValueStringBuilder();
         // Keep the runs in one buffer and materialize only the winner. Copying each longer
         // prefix into a string made compilation quadratic in the length of a literal run.
         var bestStart = 0;
@@ -2968,18 +2984,26 @@ internal sealed class EcmaAccelerator
             }
 
             var n = nodes[cur];
-            if (n.Kind == EcmaNodeKind.Literal && (n.EffectiveFlags & EcmaScriptFlags.IgnoreCase) == 0)
+            var literal = n.Kind == EcmaNodeKind.Literal && (n.EffectiveFlags & EcmaScriptFlags.IgnoreCase) == 0;
+            if (literal)
             {
                 sb.AppendScalar(n.Value);
-                if (sb.Length - runStart > bestLength)
-                {
-                    bestStart = runStart;
-                    bestLength = sb.Length - runStart;
-                    reqMinOffset = runOffset;
-                    fixedOffset = exact;
-                }
             }
-            else
+
+            // /abc(?=def)/ requires abcdef, but the next consuming atom still starts at d.
+            // CollectPureLiteral can append a partial run on failure. Only select a complete
+            // literal body, and always end the run at an assertion.
+            var asserted = exact && n.Kind == EcmaNodeKind.Lookahead && CollectPureLiteral(nodes, n.X, ref sb);
+            if ((literal || asserted) && sb.Length - runStart > bestLength)
+            {
+                bestStart = runStart;
+                bestLength = sb.Length - runStart;
+                reqMinOffset = runOffset;
+                fixedOffset = exact;
+            }
+
+            minOffset = SaturatingAdd(minOffset, minLengths[id]);
+            if (!literal)
             {
                 // In legacy mode a set or literal consumes one UTF-16 unit. Assertions consume
                 // none. Decline variable repeats, compound bodies and all Unicode-aware prefixes.
@@ -2993,9 +3017,8 @@ internal sealed class EcmaAccelerator
                     _ => false
                 };
                 runStart = sb.Length;
-                runOffset = SaturatingAdd(minOffset, minLengths[id]);
+                runOffset = minOffset;
             }
-            minOffset = SaturatingAdd(minOffset, minLengths[id]);
         }
 
         if (bestLength == 0)
