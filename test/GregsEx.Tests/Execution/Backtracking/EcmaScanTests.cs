@@ -145,6 +145,55 @@ public sealed class EcmaScanTests
         }
     }
 
+    // Every hit offset with every remainder after it, so a hit falls in each lane of each vector width's unrolled loop,
+    // overlapping tail and short-subject path (the subject can be shorter than one vector).
+    [Theory]
+    [InlineData("ab")]
+    [InlineData("aBc")]
+    [InlineData("a1b2c3")]
+    [InlineData("abcdefghij")]
+    public void TheLiteralScanFindsAHitAtEveryOffsetAndTailLength(string literal)
+    {
+        Assert.True(EcmaScriptMatcher.TryParse(literal, new EcmaScriptProfile(EcmaScriptFlags.Global), out var matcher, out var diagnostic),
+            diagnostic.ToString());
+        using (matcher)
+        {
+            var groups = new RegexCapture[1];
+            foreach (var decoys in new[] { false, true })
+            {
+                for (var before = 0; before <= 100; before++)
+                {
+                    for (var after = 0; after <= 40; after++)
+                    {
+                        var chars = new char[before + literal.Length + after];
+                        for (var i = 0; i < chars.Length; i++)
+                        {
+                            // Decoys are the literal's own units, alone and with a high byte set, which a scan that
+                            // narrowed without saturating would take for hits.
+                            chars[i] = !decoys || i % 3 == 0 ? '_'
+                                : i % 3 == 1 ? literal[i % literal.Length]
+                                : (char)(literal[i % literal.Length] | 0x100);
+                        }
+
+                        var miss = new string(chars);
+                        literal.AsSpan().CopyTo(chars.AsSpan(before));
+                        foreach (var input in new[] { new string(chars), miss })
+                        {
+                            matcher!.LastIndex = 0;
+                            var status = matcher.Exec(input, groups, out var range);
+                            var expected = input.IndexOf(literal, StringComparison.Ordinal);
+                            Assert.Equal(expected < 0 ? RegexSearchStatus.NoMatch : RegexSearchStatus.Match, status);
+                            if (expected >= 0)
+                            {
+                                Assert.Equal(new RegexMatchRange(expected, literal.Length), range);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     [Theory]
     [InlineData("ZZQ")]
     [InlineData("ab")]
