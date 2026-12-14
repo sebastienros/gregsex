@@ -330,14 +330,23 @@ internal sealed class EcmaExecutor : IEcmaExecutor
             return SearchDfaAnchored(fastAnchoredDfa, input, startAt, operation, ref state, groups, out match);
         }
 
-        // Advance searches a fixed-offset literal on every retry. A separate absence scan
-        // would read the same input twice. Sticky searches bypass Advance.
-        if (_accelerator.RequiredLiteral is { } reqLit && (sticky || _accelerator.CandidateLiteralOffset == 0))
+        // Advance checks the candidate literal on every retry. A sticky or start-anchored
+        // search has only one possible start, so an exact offset needs only one comparison.
+        if (_accelerator.RequiredLiteral is { } reqLit && (sticky || !ReferenceEquals(reqLit, _accelerator.CandidateLiteral)))
         {
             var offset = _accelerator.RequiredLiteralMinOffset;
-            if (offset > input.Length - startAt || input.Slice(startAt + offset).IndexOf(reqLit.AsSpan()) < 0)
+            var singleStart = _accelerator.RequiredLiteralHasFixedOffset && (sticky || _accelerator.StartAnchoredNonMultiline);
+            var remaining = input.Length - startAt;
+            // A sticky bounded class can only put the literal at offsets min..max.
+            var window = sticky && _accelerator.CandidateSetMaximum > 0
+                ? (int)Math.Min(remaining, (long)_accelerator.CandidateSetMaximum + reqLit.Length)
+                : remaining;
+            if (offset > window || (singleStart
+                ? !input.Slice(startAt + offset).StartsWith(reqLit.AsSpan())
+                : input.Slice(startAt + offset, window - offset).IndexOf(reqLit.AsSpan()) < 0))
             {
-                if (!EcmaAccelerator.TryChargeFast(ref state, startAt, input.Length, Math.Max(1, input.Length - startAt)))
+                var work = singleStart ? Math.Min(reqLit.Length, remaining) : window;
+                if (!EcmaAccelerator.TryChargeFast(ref state, startAt, input.Length, Math.Max(1, work)))
                 {
                     return Finish(FailureStatus(state), operation, groups);
                 }
@@ -465,6 +474,11 @@ internal sealed class EcmaExecutor : IEcmaExecutor
         if (_accelerator.CandidateLiteral is { } pfx)
         {
             var offset = _accelerator.CandidateLiteralOffset;
+            if (_accelerator.CandidateSetMaximum > 0)
+            {
+                return AdvanceSetPrefix(input, candidate, pfx.AsSpan(), offset, _accelerator.CandidateSetMaximum, ref state);
+            }
+
             var rel = offset > input.Length - candidate ? -1 : input.Slice(candidate + offset).IndexOf(pfx.AsSpan());
             if (rel < 0)
             {
@@ -588,6 +602,70 @@ internal sealed class EcmaExecutor : IEcmaExecutor
         }
 
         return candidate;
+    }
+
+    // For [a-z]{1,3}foo, read at most three units backwards from each foo. A later
+    // hit cannot allow an earlier start: its class run would also cover the earlier
+    // hit's prefix, within the same bounds. The matcher still decides greedy/lazy
+    // length, captures and assertions at the returned start.
+    private int AdvanceSetPrefix(ReadOnlySpan<char> input, int candidate, ReadOnlySpan<char> literal,
+        int minimum, int maximum, ref RunState state)
+    {
+        var set = _accelerator.FirstSet!;
+        var search = candidate;
+        while (minimum <= input.Length - search)
+        {
+            var rel = input.Slice(search + minimum).IndexOf(literal);
+            if (rel < 0)
+            {
+                break;
+            }
+
+            var hit = search + minimum + rel;
+            var floor = Math.Max(candidate, hit - maximum);
+            var start = hit;
+            while (start > floor && set.MatchesSingleChar(input[start - 1]))
+            {
+                start--;
+            }
+
+            var checks = hit - start + (start > floor ? 1 : 0);
+            if (!state.TryCharge((long)rel + literal.Length + checks, search))
+            {
+                return CandidateFailure;
+            }
+
+            if (hit - start >= minimum)
+            {
+                return start;
+            }
+
+            // A single delimiter is disjoint from the class. No subsequent run
+            // can cross it, so skip dense separators with the existing set scan.
+            if (literal.Length == 1)
+            {
+                var tail = input.Slice(hit + 1);
+                var skip = set.FindFirst(tail, Program);
+                if (skip < 0)
+                {
+                    search = hit + 1;
+                    break;
+                }
+                if (skip > 0 && !state.TryCharge(skip, hit + 1))
+                {
+                    return CandidateFailure;
+                }
+
+                candidate = search = hit + 1 + skip;
+                continue;
+            }
+
+            // The next search begins one unit after this hit, retaining overlaps.
+            search += rel + 1;
+        }
+
+        return EcmaAccelerator.TryChargeFast(ref state, search, input.Length, Math.Max(1, input.Length - search))
+            ? NoCandidate : CandidateFailure;
     }
 
     // SearchMachine's candidate loop around the position matcher (see EcmaPositionMatcher), which needs no Machine.
