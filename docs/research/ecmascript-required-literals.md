@@ -7,7 +7,7 @@ uses the distance to a mandatory literal to locate candidate starts. GregsEx alr
 its atomic sequence plan. The general executor checked only whether the literal was present.
 For `([a-y]{3})needle(?=!)`, a single occurrence followed by `?` defeated that check.
 
-The general search now scans for `needle` starting three units beyond the next possible start.
+The first implementation scans for `needle` starting three units beyond the next possible start.
 Each occurrence admits a candidate three units earlier. The original executor verifies the
 classes, assertion and captures on the full subject. A failed candidate still advances by one
 unit, so overlapping occurrences remain visible. Sticky searches stay at the requested start.
@@ -18,7 +18,46 @@ proven fixed distance qualifies. A minimum distance alone is insufficient for a 
 or a Unicode dot that can consume a surrogate pair. The compiler also records the longest run
 as a slice and creates its string once, eliminating repeated copies of growing prefixes.
 
-## GregsEx measurements
+## Positive lookaheads and single starts
+
+[Corvus's quick check](https://github.com/corvus-dotnet/Corvus.Regex.Ecma262/blob/b76d5073a0e538c3c99720685d6e40ca3f836c02/Solutions/Corvus.Regex.Ecma262/Engine/Program.cs#L1514)
+uses the fact that a positive lookahead constrains the input at the current position. For a
+fixed legacy offset, GregsEx can now extend a mandatory run with a case-sensitive literal
+lookahead. The search for `needle(?=!)` uses `needle!` while the match still ends before
+the exclamation mark. The compiler ends the run at the assertion, so a following consuming
+atom starts at the same position as the lookahead. A partial literal from a complex body
+is discarded. A negative assertion cannot contribute a required literal.
+
+A sticky search or a non-multiline start anchor has a single possible start. When the offset
+is exact the executor compares there once, without scanning or charging for unrelated trailing
+text. A variable-width prefix keeps the ordinary lower-bound check.
+
+## Follow-up measurements
+
+Compare the same benchmark command below at `c4a9c20` (the first implementation with expanded
+benchmarks) and `f622b0f` (lookahead and single-start checks). These are separate paired runs
+on the same Windows host with the same configuration as the first measurements. Sampled CPU
+load was 6%, 12%, 19% and 11% in run order (before 1, after 1, after 2, before 2).
+The literal prefix case uses `(a)bcneedle(?=!)`. The class control repeats `zzzneedle!`.
+
+| Workload | Before 1 | After 1 | Before 2 | After 2 |
+| --- | ---: | ---: | ---: | ---: |
+| 820 failed lookaheads, then hit | 339 µs | 0.906 µs | 333 µs | 0.842 µs |
+| Same failures with a literal prefix | 405 µs | 0.777 µs | 265 µs | 0.800 µs |
+| Sticky miss, 65,536 letters | 4,888 ns | 47.5 ns | 3,957 ns | 51.1 ns |
+| Failed lookahead, 8,192 letters, then hit | 1,171 ns | 877 ns | 1,251 ns | 943 ns |
+| Failed lookahead, 8,192 letters, no later hit | 1,041 ns | 486 ns | 872 ns | 487 ns |
+| 820 failed character classes, then hit | 115 µs | 101 µs | 95.9 µs | 104 µs |
+| Literal absent, 8,192 letters | 502 ns | 582 ns | 486 ns | 525 ns |
+| Immediate hit | 516 ns | 377 ns | 422 ns | 410 ns |
+| Compile and dispose | 189 µs | 188 µs | 264 µs | 190 µs |
+
+The dense lookahead case was **374–395× faster** and the sticky miss was **77–103× faster** than the first implementation. The absent-literal case cost 39–81 ns more (8–16%). The class-failure control moved in opposite directions. Its candidates contain `needle!`, so the executor still has to verify the preceding class. MemoryDiagnoser reported zero managed bytes for each warmed search and 565.31 KiB per compile on both builds.
+
+Raw compile totals in run order were 591,616,528 bytes / 1,022 operations, 632,136,288 / 1,092,
+626,927,320 / 1,083 and 587,563,728 / 1,015.
+
+## First implementation measurements
 
 The benchmark uses the public ECMAScript matcher with `([a-y]{3})needle(?=!)`. Each cell gives the BenchmarkDotNet mean for one run. The two pairs ran in opposite orders on a shared Windows 11 x64 Xeon W-2225 host, .NET SDK 10.0.302, runtime 10.0.15, BenchmarkDotNet 0.15.8 ShortRun with MemoryDiagnoser, 200 ms iteration target, `DOTNET_PROCESSOR_COUNT=3`. Both sides used the same benchmark source in a standalone runner referencing the respective Release DLL. The original runtime was built at `4b9e60d` and the changed runtime contains the source in `23a9b5e`.
 
@@ -49,7 +88,7 @@ $env:DOTNET_PROCESSOR_COUNT = '3'
 dotnet run -c Release --project benchmarks/GregsEx.Benchmarks -- --filter '*RequiredLiteralBenchmarks*' --iterationTime 200
 ```
 
-## Cross-engine observations
+## Cross-engine observations before the lookahead change
 
 A separate development probe compared the Jint-style host-sized GregsEx Boolean executor
 with Corvus b76d507 public IsMatch, compiled from local net10 sources. Both reused patterns
@@ -75,12 +114,26 @@ surround it with `abcneedle?` and `abcneedle!`. Dense retries use 6,500 copies o
 18.2 ms and 17.3 ms respectively under 100% sampled CPU load, so use the paired
 BenchmarkDotNet results above for the effect of this change.
 
-Further candidates are the fixed cost of short Boolean searches and repeated VM entry for
-dense assertion failures. Measure these separately before extending the optimization.
+The follow-up addresses repeated VM entry for literal lookaheads. The fixed cost of short
+Boolean searches and nonliteral assertions remain candidates for separate investigation.
 The implementation stays in the two files already imported by
 [Jint PR 4300](https://github.com/sebastienros/jint/pull/4300).
 
-## Compatibility checks
+## Follow-up verification
+
+The Release build at the follow-up source passed without warnings. The default suite
+passed 26,358 tests, including all 31 required-literal cases. The net8.0 and netstandard2.0
+assets passed 26,344 and 26,277 tests on the .NET 10 host. Pack, trimmed JIT and Windows
+x64 NativeAOT smoke passed, the latter with RuntimeFrameworkVersion=10.0.15 and 2,357
+native ECMAScript corpus cases.
+
+A local cross-check against Node.js 24.12.0 (V8 13.6.233.17-node.37) covered 12 prefixes,
+10 assertions, five continuations and five flag combinations (g, y, gu, gy, gi). Across
+every start on 15 short ASCII subjects, 222,000 calls agreed on status, match range,
+capture participation and ranges, and lastIndex. There were 30,521 successful matches.
+This supplementary probe leaves the repository's pinned oracle fixtures unchanged.
+
+## First implementation compatibility checks
 
 On the same Windows host, the Release build was warning-free. The default suite passed
 26,342 tests including Framework, and the net8.0 and netstandard2.0 assets passed

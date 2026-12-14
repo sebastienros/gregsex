@@ -5,6 +5,88 @@ namespace GregsEx.Tests.Execution.Backtracking;
 public sealed class RequiredLiteralTests
 {
     [Theory]
+    [InlineData("ab(?=cd)", "abceabcd", 4, 2)]
+    [InlineData("ab(?=cd)c", "abceabcd", 4, 3)]
+    [InlineData("ab(?=cd)(?=c)cd", "abcd", 0, 4)]
+    [InlineData("ab(?=cd)xyz", "abcdxyz", -1, 0)]
+    [InlineData("ab(?=cd[xy])cdx", "abcdyabcdx", 5, 5)]
+    [InlineData("ab(?=cd|xy)", "abxy", 0, 2)]
+    [InlineData("ab(?!cd)", "abcdabxy", 4, 2)]
+    [InlineData("ab(?=(?i:cd))", "abCD", 0, 2)]
+    [InlineData("(?=abc)", "aabc", 1, 0)]
+    [InlineData("(?=ab)abcde", "xababcde", 3, 5)]
+    [InlineData("ab(?=cd)", "abc", -1, 0)]
+    [InlineData("[a-z](?=abc)", "xaababc", 3, 1)]
+    public void LookaheadFiltersWithoutConsuming(string pattern, string input, int index, int length)
+    {
+        Assert.True(EcmaScriptMatcher.TryParse(pattern, new EcmaScriptProfile(EcmaScriptFlags.Global),
+            out var matcher, out var diagnostic), diagnostic.ToString());
+        using (matcher)
+        {
+            var groups = new RegexCapture[1];
+            var status = matcher!.Exec(input, groups, out var match);
+            Assert.Equal(index < 0 ? RegexSearchStatus.NoMatch : RegexSearchStatus.Match, status);
+            Assert.Equal(index < 0 ? 0 : index + length, matcher.LastIndex);
+            if (index >= 0)
+            {
+                Assert.Equal(new RegexMatchRange(index, length), match);
+                Assert.Equal(new RegexCapture(true, index, length), groups[0]);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("^([a-y]{3})needle(?=!)", EcmaScriptFlags.None, 0)]
+    [InlineData("([a-y]{3})needle(?=!)", EcmaScriptFlags.Sticky, 2)]
+    public void SingleStartChecksOnlyTheProvenOffset(string pattern, EcmaScriptFlags flags, int start)
+    {
+        Assert.True(EcmaScriptMatcher.TryParse(pattern, new EcmaScriptProfile(flags),
+            out var matcher, out var diagnostic), diagnostic.ToString());
+        using (matcher)
+        {
+            var options = new RegexMatchOptions { Limits = new RegexMatchLimits(maxWork: 1024) };
+            matcher!.LastIndex = start;
+            Assert.Equal(RegexSearchStatus.NoMatch, matcher.Test(new string('a', 65536), options));
+            matcher.LastIndex = start;
+            var input = new string('z', start) + "abcneedle!";
+            var groups = new RegexCapture[2];
+            Assert.Equal(RegexSearchStatus.Match, matcher.Exec(input, groups, out var match, options));
+            Assert.Equal(new RegexMatchRange(start, 9), match);
+            Assert.Equal(new RegexCapture(true, start, 3), groups[1]);
+        }
+    }
+
+    [Fact]
+    public void StickyVariableWidthUsesTheMinimumOnlyAsALowerBound()
+    {
+        Assert.True(EcmaScriptMatcher.TryParse("[a-y]{1,3}needle(?=!)", new EcmaScriptProfile(EcmaScriptFlags.Sticky),
+            out var matcher, out var diagnostic), diagnostic.ToString());
+        using (matcher)
+        {
+            matcher!.LastIndex = 1;
+            Assert.Equal(RegexSearchStatus.Match, matcher.Test("zabcneedle!"));
+            Assert.Equal(10, matcher.LastIndex);
+        }
+    }
+
+    [Fact]
+    public void DenseFailedAssertionsStayWithinTheScanBudget()
+    {
+        Assert.True(EcmaScriptMatcher.TryParse("([a-y]{3})needle(?=!)", new EcmaScriptProfile(EcmaScriptFlags.Global),
+            out var matcher, out var diagnostic), diagnostic.ToString());
+        using (matcher)
+        {
+            var input = string.Concat(Enumerable.Repeat("abcneedle?", 820)) + "wxyneedle!";
+            var groups = new RegexCapture[2];
+            Assert.Equal(RegexSearchStatus.Match, matcher!.Exec(input, groups, out var match,
+                new RegexMatchOptions { Limits = new RegexMatchLimits(maxWork: 16384) }));
+            Assert.Equal(new RegexMatchRange(8200, 9), match);
+            Assert.Equal(new RegexCapture(true, 8200, 3), groups[1]);
+            Assert.Equal(8209, matcher.LastIndex);
+        }
+    }
+
+    [Theory]
     [InlineData("([a-y]{3})needle(?=!)", "abcneedle?wxyneedle!", 1, 10, 3)]
     [InlineData("([a-y]{3})needle(?=!)", "abcneedle!wxyneedle!", 1, 10, 3)]
     [InlineData("([a-y]{3})needle(?=!)", "abcneedle!", 2, -1, 0)]

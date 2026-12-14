@@ -330,14 +330,18 @@ internal sealed class EcmaExecutor : IEcmaExecutor
             return SearchDfaAnchored(fastAnchoredDfa, input, startAt, operation, ref state, groups, out match);
         }
 
-        // Advance searches a fixed-offset literal on every retry. A separate absence scan
-        // would read the same input twice. Sticky searches bypass Advance.
-        if (_accelerator.RequiredLiteral is { } reqLit && (sticky || _accelerator.CandidateLiteralOffset == 0))
+        // Advance checks the candidate literal on every retry. A sticky or start-anchored
+        // search has only one possible start, so an exact offset needs only one comparison.
+        if (_accelerator.RequiredLiteral is { } reqLit && (sticky || !ReferenceEquals(reqLit, _accelerator.CandidateLiteral)))
         {
             var offset = _accelerator.RequiredLiteralMinOffset;
-            if (offset > input.Length - startAt || input.Slice(startAt + offset).IndexOf(reqLit.AsSpan()) < 0)
+            var singleStart = _accelerator.RequiredLiteralHasFixedOffset && (sticky || _accelerator.StartAnchoredNonMultiline);
+            if (offset > input.Length - startAt || (singleStart
+                ? !input.Slice(startAt + offset).StartsWith(reqLit.AsSpan())
+                : input.Slice(startAt + offset).IndexOf(reqLit.AsSpan()) < 0))
             {
-                if (!EcmaAccelerator.TryChargeFast(ref state, startAt, input.Length, Math.Max(1, input.Length - startAt)))
+                var work = singleStart ? Math.Min(reqLit.Length, input.Length - startAt) : input.Length - startAt;
+                if (!EcmaAccelerator.TryChargeFast(ref state, startAt, input.Length, Math.Max(1, work)))
                 {
                     return Finish(FailureStatus(state), operation, groups);
                 }
