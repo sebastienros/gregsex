@@ -900,4 +900,96 @@ public class ScannerTests
             }
         }
     }
+
+    [Fact]
+    public void ContiguousRangeRequiredAndGiveBackDoNotAllocateAndMatchCorrectly()
+    {
+        // Verify ContiguousAsciiRange across low word, high word, bit-64 boundary, singletons, and non-contiguous sets.
+        static OnigStartBits FromChars(string chars, bool nonAscii = false)
+        {
+            ulong lo = 0, hi = 0;
+            foreach (var ch in chars)
+            {
+                if (ch < 64)
+                {
+                    lo |= 1UL << ch;
+                }
+                else
+                {
+                    hi |= 1UL << (ch - 64);
+                }
+            }
+
+            return new OnigStartBits(lo, hi, nonAscii, false);
+        }
+
+        Assert.Equal((ushort)(('0' << 8) | '9'), FromChars("0123456789").ContiguousAsciiRange(except: false));
+        Assert.Equal((ushort)(('a' << 8) | 'z'), FromChars("abcdefghijklmnopqrstuvwxyz").ContiguousAsciiRange(except: false));
+        Assert.Equal((ushort)(('<' << 8) | 'E'), FromChars("<=>?@ABCDE").ContiguousAsciiRange(except: false));
+        Assert.Equal((ushort)((0 << 8) | 63), new OnigStartBits(ulong.MaxValue, 0, false, false).ContiguousAsciiRange(except: false));
+        Assert.Equal((ushort)((64 << 8) | 127), new OnigStartBits(0, ulong.MaxValue, false, false).ContiguousAsciiRange(except: false));
+        Assert.Equal((ushort)((0 << 8) | 127), new OnigStartBits(ulong.MaxValue, ulong.MaxValue, false, false).ContiguousAsciiRange(except: false));
+        Assert.Equal((ushort)0, FromChars("0").ContiguousAsciiRange(except: false));
+        Assert.Equal((ushort)0, FromChars("02468").ContiguousAsciiRange(except: false));
+        var exceptDigits = FromChars("0123456789");
+        var notDigits = new OnigStartBits(~exceptDigits.Low, ~exceptDigits.High, true, false);
+        Assert.Equal((ushort)(('0' << 8) | '9'), notDigits.ContiguousAsciiRange(except: true));
+
+        // End-to-end parity and zero-allocation check for range RequiredUnits and BitsBack (positive and negated).
+        string[] patterns = [@"[0-9]+", @"[a-f]+", @"[<-E]+", @".*([0-9])", @".*([^0-9])"];
+        var parsed = patterns.Select(p => OnigurumaPattern.Parse(p, RegexProfiles.OnigurumaTextMate)).ToArray();
+        Assert.Equal((ushort)(('0' << 8) | '9'), parsed[0].Program.RequiredRange);
+        Assert.Equal((ushort)(('a' << 8) | 'f'), parsed[1].Program.RequiredRange);
+        Assert.Equal((ushort)(('<' << 8) | 'E'), parsed[2].Program.RequiredRange);
+        Assert.Contains((ushort)(('0' << 8) | '9'), parsed[3].Program.BitsBackRange);
+        Assert.Contains((ushort)(('0' << 8) | '9'), parsed[4].Program.BitsBackRange);
+
+        var scanner = new OnigurumaScanner(parsed);
+        var workspaces = parsed.Select(p => p.CreateWorkspace()).ToArray();
+        const string line = "   123 <=> abc é 456! ";
+        for (var start = 0; start <= line.Length; start++)
+        {
+            var bestStart = int.MaxValue;
+            var bestIndex = -1;
+            RegexCapture[] bestCaps = [];
+            for (var i = 0; i < parsed.Length; i++)
+            {
+                var caps = new RegexCapture[parsed[i].GroupCount];
+                if (workspaces[i].FindCaptures(line, start, caps, out var range) == RegexSearchStatus.Match && range.Index < bestStart)
+                {
+                    bestStart = range.Index;
+                    bestIndex = i;
+                    bestCaps = caps;
+                }
+            }
+
+            Assert.Equal(bestIndex >= 0, scanner.FindNextMatch(line, start, out var actualIndex));
+            Assert.Equal(bestIndex, actualIndex);
+            if (bestIndex >= 0)
+            {
+                Assert.Equal(bestCaps, scanner.Captures.ToArray());
+            }
+        }
+
+        // Also test a scanner whose patterns don't match at pos 0 so RequiredUnits / NotRequiredAscii / BitsBack resolve on every call.
+        var rangeScanner = Scanner(@"[0-9]+", @"[<-E]+", @".*([0-9])");
+        const string warm = "___ ___ 123 ___ <= ___ 456";
+        for (var i = 0; i < 3; i++)
+        {
+            for (var p = 0; p < warm.Length; p += 4)
+            {
+                rangeScanner.FindNextMatch(warm.AsSpan(), p, out _);
+                rangeScanner.FindNextMatch(warm, p, out _);
+            }
+        }
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var p = 0; p < warm.Length; p += 4)
+        {
+            rangeScanner.FindNextMatch(warm.AsSpan(), p, out _);
+            rangeScanner.FindNextMatch(warm, p, out _);
+        }
+
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
 }

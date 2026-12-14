@@ -331,6 +331,19 @@ internal sealed class OnigMatcher
             return fromEnd ? input.LastIndexOf(required, StringComparison.Ordinal) : input.IndexOf(required, StringComparison.Ordinal);
         }
 
+#if NET8_0_OR_GREATER
+        var range = program.RequiredRange;
+        if (range != 0)
+        {
+            var span = System.Runtime.InteropServices.MemoryMarshal.Cast<char, ushort>(input);
+            var lo = (ushort)(range >> 8);
+            var hi = (ushort)(range & 0xFF);
+            return program.RequiredUnits is not null
+                ? (fromEnd ? span.LastIndexOfAnyInRange(lo, hi) : span.IndexOfAnyInRange(lo, hi))
+                : (fromEnd ? span.LastIndexOfAnyExceptInRange(lo, hi) : span.IndexOfAnyExceptInRange(lo, hi));
+        }
+#endif
+
         if (program.RequiredUnits is { } units)
         {
             return fromEnd ? input.LastIndexOfAny(units) : input.IndexOfAny(units);
@@ -1663,6 +1676,18 @@ internal sealed class OnigMatcher
         }
 
         var window = text[minPos..pos];
+#if NET8_0_OR_GREATER
+        var range = program.BitsBackRange[follow];
+        if (range != 0)
+        {
+            var span = System.Runtime.InteropServices.MemoryMarshal.Cast<char, ushort>(window);
+            var lo = (ushort)(range >> 8);
+            var hi = (ushort)(range & 0xFF);
+            return minPos + (program.BitsBackExcept[follow]
+                ? span.LastIndexOfAnyExceptInRange(lo, hi)
+                : span.LastIndexOfAnyInRange(lo, hi));
+        }
+#endif
         var values = program.BitsBack[follow]!;
         return minPos + (program.BitsBackExcept[follow] ? window.LastIndexOfAnyExcept(values) : window.LastIndexOfAny(values));
     }

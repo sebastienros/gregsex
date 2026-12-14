@@ -407,15 +407,18 @@ internal sealed class OnigCompiler
         string? required = null;
         Required(root, ref required);
         SearchValues<char>? requiredUnits = null, notRequiredAscii = null;
+        ushort requiredRange = 0;
         if (required is null && RequiredUnits(root) is { } units && Cost(units) <= MaxRequiredCost)
         {
             if (!units.NonAscii)
             {
                 requiredUnits = s_firstUnits.GetOrAdd((units.Low, units.High, false), static k => SearchValues.Create(AsciiMembers(k.Item1, k.Item2, true)));
+                requiredRange = units.ContiguousAsciiRange(except: false);
             }
             else
             {
                 notRequiredAscii = s_firstUnits.GetOrAdd((units.Low, units.High, true), static k => SearchValues.Create(AsciiMembers(k.Item1, k.Item2, false)));
+                requiredRange = units.ContiguousAsciiRange(except: true);
             }
         }
         var memoComplete = false;
@@ -461,6 +464,7 @@ internal sealed class OnigCompiler
                 ? s_firstUnits.GetOrAdd((b.Low, b.High, true), static k => SearchValues.Create(AsciiMembers(k.Item1, k.Item2, false)))
                 : s_firstUnits.GetOrAdd((b.Low, b.High, false), static k => SearchValues.Create(AsciiMembers(k.Item1, k.Item2, true)))).ToArray(),
             BitsBackExcept = compiler._bits.Select(static b => b.NonAscii).ToArray(),
+            BitsBackRange = compiler._bits.Select(static b => b.Empty ? (ushort)0 : b.ContiguousAsciiRange(b.NonAscii)).ToArray(),
             GroupCount = groupCount,
             LoopCount = compiler._loops,
             UsesCalls = compiler._called.Count > 0,
@@ -473,6 +477,7 @@ internal sealed class OnigCompiler
             Required = required,
             RequiredUnits = requiredUnits,
             NotRequiredAscii = notRequiredAscii,
+            RequiredRange = requiredRange,
             MinLength = MinLength(root),
             LeadingRun = leadingRun,
             UsesSearchStart = compiler._code.Count > 0 && UsesAnchor(root, OnigAnchor.SearchStart),

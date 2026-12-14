@@ -1,5 +1,7 @@
 #nullable enable
+using System.Runtime.CompilerServices;
 using GregsEx.Contracts.Acceleration;
+using GregsEx.Flavors.Oniguruma;
 
 namespace GregsEx.Execution.Compiled;
 
@@ -30,6 +32,7 @@ internal static class OnigCompiledSearch
     }
 
     // Attempts one match at pos with searchStart via kernel; false sends the attempt to the interpreter.
+    [MethodImpl(OnigMatcher.FullOpts)]
     internal static bool TryMatchAt(OnigurumaPattern pattern, CoreMatchAtKernel kernel, ReadOnlySpan<char> input, int pos, int searchStart,
         Span<int> captures, long maxSteps, ref int[]? stack, out RegexSearchStatus status, out long work, out int leadingEnd)
     {
