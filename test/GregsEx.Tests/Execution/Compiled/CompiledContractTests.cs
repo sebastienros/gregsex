@@ -190,7 +190,7 @@ public class CompiledContractTests
     public void PublicSurfaceExposesNoCompilerTypes()
     {
         var exported = typeof(RegexPattern).Assembly.GetExportedTypes();
-        var generatedCodeAbi = new[] { typeof(GregsEx.Execution.Compiled.CoreKernel), typeof(GregsEx.Execution.Compiled.KernelGuard) };
+        var generatedCodeAbi = new[] { typeof(GregsEx.Execution.Compiled.CoreKernel), typeof(GregsEx.Execution.Compiled.CoreMatchAtKernel), typeof(GregsEx.Execution.Compiled.KernelGuard) };
         Assert.DoesNotContain(exported, t => !generatedCodeAbi.Contains(t)
             && (t.FullName!.Contains("FastExpressionCompiler") || t.Namespace?.EndsWith("Execution.Compiled", StringComparison.Ordinal) == true));
         // The only public compiled-backend types are the ABI of source-generated patterns, and they stay hidden from IntelliSense.

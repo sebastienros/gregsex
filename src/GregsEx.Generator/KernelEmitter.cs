@@ -171,9 +171,11 @@ internal static class KernelEmitter
             firstSv = Sv(f);
         }
 
-        L($"int len = input.Length, stackLen = stack.Length{(openIndex.Count > 0 ? " - " + openIndex.Count : string.Empty)}, start = startAt, p = 0, sp = 0, id = 0, b = 0, c = 0, ci = 0, end = 0, resume = 0, fp = -1, r = 0, d = 0, lastStart = input.Length - {plan.MinLength}, lim = input.Length{(plan.HasCalls ? ", cfp = -1" : string.Empty)};");
+        L("leadingEnd = -1;");
+        L($"int len = input.Length, stackLen = stack.Length{(openIndex.Count > 0 ? " - " + openIndex.Count : string.Empty)}, start = pos, p = 0, sp = 0, id = 0, b = 0, c = 0, ci = 0, end = 0, resume = 0, fp = -1, r = 0, d = 0, lastStart = input.Length - {plan.MinLength}, lim = input.Length{(plan.HasCalls ? ", cfp = -1" : string.Empty)};");
         L("long w = 0, poll = guard.NextPoll;");
         L("int pr = 0;");
+        L($"if (singleStart) {{ if (start > lastStart{(plan.Anchored ? " || start > 0" : string.Empty)}) goto noMatch; goto attempt; }}");
         if (plan.RequiredLiteral is { } required)
         {
             fields.AppendLine($"    private const string Required = {Lit(required)};");
@@ -181,21 +183,21 @@ internal static class KernelEmitter
             {
                 // Every match contains the literal: no attempt starts after its last occurrence.
                 // The static form: a consumer that sees GregsEx's netstandard polyfills would find the extension ambiguous.
-                L("c = global::System.MemoryExtensions.LastIndexOf(input.Slice(startAt), Required.AsSpan(), global::System.StringComparison.Ordinal);");
+                L("c = global::System.MemoryExtensions.LastIndexOf(input.Slice(pos), Required.AsSpan(), global::System.StringComparison.Ordinal);");
                 L("if (c < 0) goto noMatch;");
-                L("if (startAt + c < lastStart) lastStart = startAt + c;");
+                L("if (pos + c < lastStart) lastStart = pos + c;");
             }
             else
             {
-                L($"if (startAt + {plan.RequiredLiteralMinOffset} > len || input.Slice(startAt + {plan.RequiredLiteralMinOffset}).IndexOf(Required.AsSpan(), global::System.StringComparison.Ordinal) < 0) goto noMatch;");
+                L($"if (pos + {plan.RequiredLiteralMinOffset} > len || input.Slice(pos + {plan.RequiredLiteralMinOffset}).IndexOf(Required.AsSpan(), global::System.StringComparison.Ordinal) < 0) goto noMatch;");
             }
         }
 
         if (plan.RequiredSet is { Length: > 0 } requiredSet)
         {
-            L($"c = input.Slice(startAt).LastIndexOfAny({Sv(requiredSet)});");
+            L($"c = input.Slice(pos).LastIndexOfAny({Sv(requiredSet)});");
             L("if (c < 0) goto noMatch;");
-            L("c += startAt;");
+            L("c += pos;");
             L("if (c < lastStart) lastStart = c;");
         }
 
@@ -234,12 +236,20 @@ internal static class KernelEmitter
             L($"if (start < len && {IsSurrogate("At(input, start)")}) goto surrogate;");
         }
 
+        L("attempt:");
         L("w++;");
         L("resume = 0;");
         var slots = track ? 2 * plan.GroupCount : 2;
-        for (var s = 0; s < slots; s++)
+        if (slots > 4)
         {
-            L($"Set(caps, {s}, -1);");
+            L($"caps.Slice(0, {slots}).Fill(-1);");
+        }
+        else
+        {
+            for (var s = 0; s < slots; s++)
+            {
+                L($"Set(caps, {s}, -1);");
+            }
         }
 
         L("sp = 0;");
@@ -419,7 +429,7 @@ internal static class KernelEmitter
 
                         if (pc == plan.LeadingRunNode)
                         {
-                            L("resume = end + 1;");
+                            L("if (resume == 0) resume = end + 1;");
                         }
 
                         L($"c = p + {o.Count};");
@@ -506,7 +516,7 @@ internal static class KernelEmitter
                     L("if (p != 0) goto fail;");
                     break;
                 case KernelOp.AssertSearchStart:
-                    L("if (p != startAt) goto fail;");
+                    L("if (p != searchStart) goto fail;");
                     break;
                 case KernelOp.StepBack:
                     L($"if (p < {o.Count}) goto fail;");
@@ -704,6 +714,8 @@ internal static class KernelEmitter
         }
 
         L("advance:");
+        L("if (singleStart) { leadingEnd = resume > 0 ? resume - 1 : -1; goto noMatch; }");
+
         if (plan.Sticky)
         {
             L("goto noMatch;");
@@ -743,9 +755,15 @@ internal static class KernelEmitter
         }
 
         sb.AppendLine();
+        sb.AppendLine("    internal static int Run(global::System.ReadOnlySpan<char> input, int startAt, global::System.Span<int> caps, global::System.Span<int> stack, long maxSteps, ref long work, ref global::GregsEx.Execution.Compiled.KernelGuard guard)");
+        sb.AppendLine("        => Core(input, startAt, startAt, false, caps, stack, maxSteps, ref work, ref guard, out _);");
+        sb.AppendLine();
+        sb.AppendLine("    internal static int MatchAt(global::System.ReadOnlySpan<char> input, int pos, int searchStart, global::System.Span<int> caps, global::System.Span<int> stack, long maxSteps, ref long work, ref global::GregsEx.Execution.Compiled.KernelGuard guard, out int leadingEnd)");
+        sb.AppendLine("        => Core(input, pos, searchStart, true, caps, stack, maxSteps, ref work, ref guard, out leadingEnd);");
+        sb.AppendLine();
         // Fully optimized on first call: tier-0 code can allocate in vectorized span helpers, which a match must never do.
         sb.AppendLine("    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveOptimization)]");
-        sb.AppendLine("    internal static int Run(global::System.ReadOnlySpan<char> input, int startAt, global::System.Span<int> caps, global::System.Span<int> stack, long maxSteps, ref long work, ref global::GregsEx.Execution.Compiled.KernelGuard guard)");
+        sb.AppendLine("    private static int Core(global::System.ReadOnlySpan<char> input, int pos, int searchStart, bool singleStart, global::System.Span<int> caps, global::System.Span<int> stack, long maxSteps, ref long work, ref global::GregsEx.Execution.Compiled.KernelGuard guard, out int leadingEnd)");
         sb.AppendLine("    {");
         sb.Append(body);
         sb.AppendLine("    }");

@@ -96,13 +96,33 @@ public class OnigurumaCallKernelTests
         var patterns = GrammarPatterns().ToList();
         var results = patterns.Select((p, i) => KernelSourceTests.Generator.TryEmit(p.Pattern, TextMate, "P" + i, "C" + i, KernelSourceTests.Generator.TextMateLimits())).ToList();
         Assert.All(results, r => Assert.Equal("Succeeded", r.Status));
-        var kernels = KernelSourceTests.Compile(results, patterns.Select((_, i) => "P" + i).ToList(), patterns.Select((_, i) => "C" + i).ToList());
+        var kernels = KernelSourceTests.CompileWithMatchAt(results, patterns.Select((_, i) => "P" + i).ToList(), patterns.Select((_, i) => "C" + i).ToList());
         var subjects = Subjects();
+        var oraclePatterns = new OnigurumaPattern[patterns.Count];
+        var generatedPatterns = new OnigurumaPattern[patterns.Count];
         for (var i = 0; i < patterns.Count; i++)
         {
             var oracle = OnigurumaPattern.Parse(patterns[i].Pattern, RegexProfiles.OnigurumaTextMate, Options);
-            var generated = oracle.WithGeneratedKernels(results[i].Fingerprint, kernels[i].Plain, kernels[i].Capture);
+            var generated = oracle.WithGeneratedKernels(results[i].Fingerprint, kernels[i].Plain, kernels[i].Capture, kernels[i].MatchAt);
+            oraclePatterns[i] = oracle;
+            generatedPatterns[i] = generated;
             Compare(oracle, generated, subjects, patterns[i].Rule);
+        }
+
+        // Also exercise the generated MatchAt kernels inside OnigurumaScanner.Walk over every subject and start.
+        var oracleScanner = new OnigurumaScanner(oraclePatterns);
+        var generatedScanner = new OnigurumaScanner(generatedPatterns);
+        var version = 0L;
+        foreach (var subject in subjects)
+        {
+            version++;
+            for (var at = 0; at <= subject.Length; at++)
+            {
+                var expected = oracleScanner.FindNextMatch(subject.AsSpan(), version, at, out var expectedIndex);
+                Assert.Equal(expected, generatedScanner.FindNextMatch(subject.AsSpan(), version, at, out var actualIndex));
+                Assert.Equal(expectedIndex, actualIndex);
+                Assert.Equal(oracleScanner.Captures.ToArray(), generatedScanner.Captures.ToArray());
+            }
         }
     }
 

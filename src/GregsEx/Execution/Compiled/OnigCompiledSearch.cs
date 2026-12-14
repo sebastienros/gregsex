@@ -14,9 +14,11 @@ internal static class OnigCompiledSearch
 
     // Interpreted kernels for the pattern's plan, within its plan-memory limit; false (with the planner's reason) when the
     // pattern is not lowered. No code is generated.
-    internal static bool TryCreateKernels(OnigurumaPattern pattern, out CoreKernel? plain, out CoreKernel? capture, out string reason)
+    internal static bool TryCreateKernels(OnigurumaPattern pattern, out CoreKernel? plain, out CoreKernel? capture,
+        out CoreMatchAtKernel? matchAt, out string reason)
     {
         plain = capture = null;
+        matchAt = null;
         if (!OnigKernelPlan.TryPlan(pattern.Source, pattern.Profile, pattern.CompileOptions.Limits, LoweringLimits.Default,
                 out var plan, out reason, out _) || plan is null)
         {
@@ -24,7 +26,47 @@ internal static class OnigCompiledSearch
         }
 
         var limit = Math.Min(pattern.CompileOptions.Limits.MaxPlanBytes, pattern.CompileOptions.Limits.MaxCompileMemoryBytes);
-        return InterpretedKernels.TryCreate(plan, limit, out plain, out capture, out _, out reason);
+        return InterpretedKernels.TryCreate(plan, limit, out plain, out capture, out matchAt, out _, out reason);
+    }
+
+    // Attempts one match at pos with searchStart via kernel; false sends the attempt to the interpreter.
+    internal static bool TryMatchAt(OnigurumaPattern pattern, CoreMatchAtKernel kernel, ReadOnlySpan<char> input, int pos, int searchStart,
+        Span<int> captures, long maxSteps, ref int[]? stack, out RegexSearchStatus status, out long work, out int leadingEnd)
+    {
+        status = RegexSearchStatus.NoMatch;
+        work = 0;
+        leadingEnd = -1;
+        if (maxSteps <= 0)
+        {
+            return false;
+        }
+
+        stack ??= new int[CompiledRegularExecutor.StackInts];
+        var groups = pattern.GroupCount;
+        var caps = captures[..(2 * groups)];
+        var guard = KernelGuard.None;
+        var code = kernel(input, pos, searchStart, caps, stack, maxSteps, ref work, ref guard, out leadingEnd);
+        switch (code)
+        {
+            case CoreKernelResult.Match:
+                if (groups > 1)
+                {
+                    for (var g = 1; g < groups; g++)
+                    {
+                        if (caps[2 * g] < 0 || caps[2 * g + 1] < caps[2 * g])
+                        {
+                            caps[2 * g] = caps[2 * g + 1] = -1;
+                        }
+                    }
+                }
+
+                status = RegexSearchStatus.Match;
+                return true;
+            case CoreKernelResult.NoMatch:
+                return true;
+            default:
+                return false;
+        }
     }
 
     // Runs the kernel when it applies; false sends the search to the interpreter. captures holds 2 ints per group; only

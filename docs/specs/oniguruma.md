@@ -211,11 +211,13 @@ captures, so the captures of called groups are the interpreter's. Left to the in
 conditionals, the absent operator, `\K`, text-segment boundaries, non-BMP literals, loops over a nullable body (a
 call measured by its group's minimum length, a recursive call as empty), and patterns beyond the lowering's node and
 class bounds.
-`OnigurumaScanner` runs a compiled pattern's kernel under the same rules where it searches the pattern whole (a
-one-pattern scanner, and a pattern whose failed attempts on a string passed 65,536 work), and attempts it with the
-interpreter inside its walk otherwise. A source generator that cannot use
-`[GeneratedPattern]` obtains the same kernel source from `GregsEx.SourceGeneration.KernelSource.TryEmit` in the
-generator assembly and binds it with `WithGeneratedKernels` ([compilation.md](compilation.md)).
+`OnigurumaScanner` runs a pattern's whole-search kernel under the same rules where it searches the pattern whole (a
+one-pattern scanner, and a pattern whose failed attempts on a string passed 65,536 work). Inside its position-lead walk,
+source-generated patterns run their single-start `MatchAt` kernel directly at each candidate start (under the same
+surrogate, options and step-budget fallback rules, reporting any leading-run end back to the walk), while Auto's
+interpreted patterns stay on the matcher. A source generator that cannot use `[GeneratedPattern]` obtains the same
+kernel source from `GregsEx.SourceGeneration.KernelSource.TryEmit` in the generator assembly and binds it with
+`WithGeneratedKernels` ([compilation.md](compilation.md)).
 
 ## Conformance evidence (OG-007)
 

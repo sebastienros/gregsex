@@ -63,10 +63,12 @@ public sealed class OnigurumaScanner
     private long _call;
     private readonly RegexCapture[] _captures;
     private int _captureCount;
-    // The compiled kernels' backtracking stack (allocated on first use), and whether they may run: a call with options
-    // keeps its budget, cancellation and deadline in the matcher.
+    // The compiled kernels' backtracking stack (allocated on first use), whether they may run (a call with options
+    // keeps its budget, cancellation and deadline in the matcher), and whether the current input contains surrogates
+    // (-1: unchecked, 0: none, 1: present).
     private int[]? _stack;
     private bool _kernels = true;
+    private sbyte _lineSurrogate = -1;
 
     /// <summary>Creates a scanner over parsed patterns.</summary>
     public OnigurumaScanner(IReadOnlyList<OnigurumaPattern> patterns)
@@ -85,9 +87,12 @@ public sealed class OnigurumaScanner
         var keys = new Dictionary<(object, int), int>();
         var eager = new List<int>();
         var groups = 1;
+        var maxRegs = 0;
+        var hasBudget = n > 0 && _patterns[0].MatchLimits.MaxWork > 0;
         for (var i = 0; i < n; i++)
         {
             var program = _patterns[i].Program;
+            maxRegs = Math.Max(maxRegs, program.RegisterCount);
             ref var e = ref _entries[i];
             e.Program = program;
             e.Captures = new int[2 * _patterns[i].GroupCount];
@@ -124,10 +129,9 @@ public sealed class OnigurumaScanner
                 }
             }
 
-            // Searched whole before the walk: a pattern with no other to stop for, and one using \K. A pattern with a
-            // kernel is attempted in the walk like any other, by the interpreter: its kernel is a search, which would
-            // run past the start that wins, to its own match or the end of the input, on every call that keeps no
-            // results. The kernel runs where the pattern is searched whole anyway (SearchWhole).
+            // Searched whole before the walk: a pattern with no other to stop for, and one using \K. A source-generated
+            // pattern also supplies a single-start MatchAt kernel that runs directly inside the walk; Auto's interpreted
+            // kernels run where the pattern is searched whole (SearchWhole) and otherwise stay on the matcher.
             var whole = n == 1 || program.UsesKeep;
             if (whole)
             {
@@ -143,6 +147,13 @@ public sealed class OnigurumaScanner
             e.Fixed = (program.StartAnchor != OnigStartAnchor.None ? Anchored : 0)
                 | (program.Prefix is not null ? Prefixed : 0)
                 | (whole ? Whole : 0);
+            if (!whole && program.ExactLiteralLength > 0 && hasBudget)
+            {
+                e.ExactLiteralLength = program.ExactLiteralLength;
+                e.ExactLiteralGroups = program.ExactLiteralGroups;
+            }
+
+            e.MatchAt = _patterns[i].GeneratedMatchAtKernel;
             groups = Math.Max(groups, _patterns[i].GroupCount);
         }
         _required = new RequiredSlot[keys.Count];
@@ -150,6 +161,7 @@ public sealed class OnigurumaScanner
         _captures = new RegexCapture[groups];
         if (n > 0)
         {
+            _matcher.EnsureRegisters(maxRegs);
             var limits = _patterns[0].MatchLimits;
             _matcher.SetLimits(limits.MaxWork, limits.MaxWorkspaceBytes);
         }
@@ -323,6 +335,7 @@ public sealed class OnigurumaScanner
             _textLength = textLength;
             _version = version;
             _line++;
+            _lineSurrogate = -1;
             _position = startAt;
             alive.AsSpan().Fill(ulong.MaxValue);
             if ((_entries.Length & 63) != 0)
@@ -575,6 +588,59 @@ public sealed class OnigurumaScanner
                     }
 
                 Attempt:
+                    if (e.ExactLiteralLength > 0 && _kernels)
+                    {
+                        var matchEnd = pos + e.ExactLiteralLength;
+                        e.Captures[0] = pos;
+                        e.Captures[1] = matchEnd;
+                        if (e.ExactLiteralGroups == 2)
+                        {
+                            e.Captures[2] = pos;
+                            e.Captures[3] = matchEnd;
+                        }
+
+                        Park(i, ref e, startAt);
+                        winner = i;
+                        return RegexSearchStatus.Match;
+                    }
+
+                    if (e.MatchAt is { } kernel && _kernels && e.Memo == 0)
+                    {
+                        if (_lineSurrogate < 0)
+                        {
+                            _lineSurrogate = (sbyte)(Text.SurrogateSearch.IndexOfAny(input) >= 0 ? 1 : 0);
+                        }
+
+                        if (_lineSurrogate == 0)
+                        {
+                            var remaining = _patterns[0].MatchLimits.MaxWork - e.Work;
+                            var maxSteps = e.Program.MemoSlots is not null ? Math.Min(remaining, 256L) : remaining;
+                            if (OnigCompiledSearch.TryMatchAt(_patterns[i], kernel, input, pos, startAt, e.Captures, maxSteps,
+                                ref _stack, out status, out var kernelWork, out var leadingEnd))
+                            {
+                                e.LineWork += kernelWork;
+                                e.Work += kernelWork;
+                                if (status == RegexSearchStatus.Match)
+                                {
+                                    Park(i, ref e, startAt);
+                                    winner = i;
+                                    return RegexSearchStatus.Match;
+                                }
+
+                                e.Covered = leadingEnd > pos ? leadingEnd : pos;
+                                if (e.LineWork > BoundedWork && _text is not null)
+                                {
+                                    e.Checks |= Costly;
+                                }
+
+                                continue;
+                            }
+
+                            e.LineWork += kernelWork;
+                            e.Work += kernelWork;
+                        }
+                    }
+
                     status = _matcher.MatchAt(e.Program, input, pos, startAt, e.Captures, e.Work, e.Memo);
                     if (status == RegexSearchStatus.Match)
                     {
@@ -882,6 +948,9 @@ public sealed class OnigurumaScanner
         internal long Work;
         internal int Memo;
         internal long LineWork;
+        internal CoreMatchAtKernel? MatchAt;
+        internal int ExactLiteralLength;
+        internal byte ExactLiteralGroups;
     }
 
     // Where a required text last occurs in the input from From on (-1: nowhere), for the input generation Line.

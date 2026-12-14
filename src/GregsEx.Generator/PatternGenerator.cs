@@ -254,7 +254,10 @@ public sealed class PatternGenerator : IIncrementalGenerator
         {
             members.AppendLine($"private static {type} __GregsEx_{name}_Create() =>");
             var captureClass = plan!.GroupCount > 1 ? $"__GregsEx_{name}_Capture" : $"__GregsEx_{name}_Plain";
-            members.AppendLine($"    {create}.WithGeneratedKernels(0x{plan.Fingerprint():X16}UL, __GregsEx_{name}_Plain.Run, {captureClass}.Run);");
+            var bindArgs = spec.Flavor == "Oniguruma"
+                ? $"0x{plan.Fingerprint():X16}UL, __GregsEx_{name}_Plain.Run, {captureClass}.Run, {captureClass}.MatchAt"
+                : $"0x{plan.Fingerprint():X16}UL, __GregsEx_{name}_Plain.Run, {captureClass}.Run";
+            members.AppendLine($"    {create}.WithGeneratedKernels({bindArgs});");
             members.AppendLine();
             members.Append(KernelEmitter.EmitClass($"__GregsEx_{name}_Plain", plan, track: false));
             if (plan.GroupCount > 1)

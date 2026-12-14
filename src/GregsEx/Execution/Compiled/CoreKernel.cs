@@ -21,6 +21,23 @@ namespace GregsEx.Execution.Compiled;
 [EditorBrowsable(EditorBrowsableState.Never)]
 public delegate int CoreKernel(ReadOnlySpan<char> input, int startAt, Span<int> caps, Span<int> stack, long maxSteps, ref long work, ref KernelGuard guard);
 
+/// <summary>
+/// A single-start match kernel emitted by the GregsEx source generator. Not intended to be called or implemented by
+/// hand: attempts one match at <paramref name="pos"/> with search start <paramref name="searchStart"/>, returning kernel
+/// result codes and publishing capture offsets, the stack scratch, its own work count and any ruled-out leading-run end.
+/// </summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public delegate int CoreMatchAtKernel(
+    ReadOnlySpan<char> input,
+    int pos,
+    int searchStart,
+    Span<int> caps,
+    Span<int> stack,
+    long maxSteps,
+    ref long work,
+    ref KernelGuard guard,
+    out int leadingEnd);
+
 internal static class CoreKernelResult
 {
     internal const int Match = 1;

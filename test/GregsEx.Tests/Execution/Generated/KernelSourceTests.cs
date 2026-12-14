@@ -68,8 +68,9 @@ public class KernelSourceTests
     // Compiles the emitted classes as a consumer would host them and returns their Run methods as kernels.
     internal static (CoreKernel Plain, CoreKernel Capture) Compile(Result result) => Compile([result], ["Plain"], ["Capture"])[0];
 
-    // The same for several results in one compilation, each emitted under its own class names.
-    internal static (CoreKernel Plain, CoreKernel Capture)[] Compile(IReadOnlyList<Result> results, IReadOnlyList<string> plainNames, IReadOnlyList<string> captureNames)
+    // Compiles the emitted classes as a consumer would host them and returns their Run and MatchAt methods as kernels.
+    internal static (CoreKernel Plain, CoreKernel Capture, CoreMatchAtKernel MatchAt)[] CompileWithMatchAt(
+        IReadOnlyList<Result> results, IReadOnlyList<string> plainNames, IReadOnlyList<string> captureNames)
     {
         var source = "using System;\n#nullable enable\n#pragma warning disable\nstatic class Host\n{\n"
             + string.Concat(results.Select(r => r.PlainClass + "\n" + (r.CaptureClass ?? string.Empty) + "\n")) + "}\n";
@@ -86,15 +87,22 @@ public class KernelSourceTests
         var host = Assembly.Load(image.ToArray()).GetType("Host", throwOnError: true)!;
         CoreKernel Run(string name) => (CoreKernel)Delegate.CreateDelegate(typeof(CoreKernel),
             host.GetNestedType(name, BindingFlags.NonPublic)!.GetMethod("Run", BindingFlags.NonPublic | BindingFlags.Static)!);
-        var kernels = new (CoreKernel, CoreKernel)[results.Count];
+        CoreMatchAtKernel MatchAt(string name) => (CoreMatchAtKernel)Delegate.CreateDelegate(typeof(CoreMatchAtKernel),
+            host.GetNestedType(name, BindingFlags.NonPublic)!.GetMethod("MatchAt", BindingFlags.NonPublic | BindingFlags.Static)!);
+        var kernels = new (CoreKernel, CoreKernel, CoreMatchAtKernel)[results.Count];
         for (var i = 0; i < results.Count; i++)
         {
             var plain = Run(plainNames[i]);
-            kernels[i] = (plain, results[i].CaptureClass is null ? plain : Run(captureNames[i]));
+            var captureName = results[i].CaptureClass is null ? plainNames[i] : captureNames[i];
+            kernels[i] = (plain, results[i].CaptureClass is null ? plain : Run(captureNames[i]), MatchAt(captureName));
         }
 
         return kernels;
     }
+
+    // The same for several results in one compilation, each emitted under its own class names.
+    internal static (CoreKernel Plain, CoreKernel Capture)[] Compile(IReadOnlyList<Result> results, IReadOnlyList<string> plainNames, IReadOnlyList<string> captureNames)
+        => CompileWithMatchAt(results, plainNames, captureNames).Select(static k => (k.Plain, k.Capture)).ToArray();
 
     [Fact]
     public void AnEligiblePatternYieldsBothClassesAndTheRuntimeFingerprint()
@@ -105,7 +113,9 @@ public class KernelSourceTests
         Assert.Equal(RuntimeFingerprint("[a-z]+(ing|ed)", RegexProfiles.OnigurumaTextMate), result.Fingerprint);
         Assert.Contains("private static class Plain", result.PlainClass);
         Assert.Contains("internal static int Run(", result.PlainClass);
+        Assert.Contains("internal static int MatchAt(", result.PlainClass);
         Assert.Contains("private static class Capture", result.CaptureClass);
+        Assert.Contains("internal static int MatchAt(", result.CaptureClass);
         Assert.Null(result.DeclineReason);
         Assert.Equal(0, result.DiagnosticCode);
     }
@@ -204,6 +214,84 @@ public class KernelSourceTests
         // Parsed with the default limits, the pattern is rejected before any kernel can bind.
         Assert.False(OnigurumaPattern.TryParse(pattern, profile, out _, out var diagnostic));
         Assert.Equal(RegexDiagnosticCode.PatternLimitExceeded, diagnostic.Code);
+    }
+
+    [Fact]
+    public void EmittedMatchAtKernelsRunInOnigurumaScannerLikeTheInterpreter()
+    {
+        string[] sources =
+        [
+            @"\b(const|let|var)\b",
+            @"\G([a-z]+)",
+            @"[a-z]+(?:_+[a-z]+)*!",
+            @"[0-9]+",
+            ";",
+        ];
+        var results = sources.Select((p, i) => Generator.TryEmit(p, TextMate, "P" + i, "C" + i)).ToList();
+        Assert.All(results, r => Assert.Equal("Succeeded", r.Status));
+        var compiled = CompileWithMatchAt(results, sources.Select((_, i) => "P" + i).ToList(), sources.Select((_, i) => "C" + i).ToList());
+
+        var interpretedOptions = new OnigurumaCompileOptions(executionMode: RegexExecutionMode.Interpreted);
+        var oraclePatterns = sources.Select(p => OnigurumaPattern.Parse(p, RegexProfiles.OnigurumaTextMate, interpretedOptions)).ToArray();
+        var generatedPatterns = oraclePatterns.Select((p, i) =>
+            p.WithGeneratedKernels(results[i].Fingerprint, compiled[i].Plain, compiled[i].Capture, compiled[i].MatchAt)).ToArray();
+        Assert.All(generatedPatterns, p => Assert.Equal(RegexExecutionBackend.Compiled, p.ExecutionBackend));
+
+        var oracleScanner = new OnigurumaScanner(oraclePatterns);
+        var generatedScanner = new OnigurumaScanner(generatedPatterns);
+        string[] lines =
+        [
+            "    const count = 42; let foo_bar_baz! = 7;",
+            "abc var x = 1; def_ghi!",
+            "const emoji = '😀'; let next_item! = 99;",
+            "aaaaaaaaaaaaaaa bbbbbbbbbbbbbbb",
+        ];
+
+        var version = 0L;
+        foreach (var line in lines)
+        {
+            version++;
+            for (var start = 0; start <= line.Length; start++)
+            {
+                var expStr = oracleScanner.FindNextMatch(line, start, out var expIdx);
+                var actStr = generatedScanner.FindNextMatch(line, start, out var actIdx);
+                Assert.Equal(expStr, actStr);
+                Assert.Equal(expIdx, actIdx);
+                Assert.Equal(oracleScanner.Captures.ToArray(), generatedScanner.Captures.ToArray());
+
+                var expSpan = oracleScanner.FindNextMatch(line.AsSpan(), version, start, out expIdx);
+                var actSpan = generatedScanner.FindNextMatch(line.AsSpan(), version, start, out actIdx);
+                Assert.Equal(expSpan, actSpan);
+                Assert.Equal(expIdx, actIdx);
+                Assert.Equal(oracleScanner.Captures.ToArray(), generatedScanner.Captures.ToArray());
+
+                var expUncached = oracleScanner.FindNextMatch(line.AsSpan(), start, out expIdx);
+                var actUncached = generatedScanner.FindNextMatch(line.AsSpan(), start, out actIdx);
+                Assert.Equal(expUncached, actUncached);
+                Assert.Equal(expIdx, actIdx);
+                Assert.Equal(oracleScanner.Captures.ToArray(), generatedScanner.Captures.ToArray());
+            }
+        }
+
+        // Steady-state generated MatchAt scans over a line allocate nothing.
+        const string warmLine = "    const value = 123; let alpha_beta! = 456;";
+        for (var i = 0; i < 3; i++)
+        {
+            for (var p = 0; p < warmLine.Length; p += 4)
+            {
+                generatedScanner.FindNextMatch(warmLine.AsSpan(), p, out _);
+                generatedScanner.FindNextMatch(warmLine, p, out _);
+            }
+        }
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var p = 0; p < warmLine.Length; p += 4)
+        {
+            generatedScanner.FindNextMatch(warmLine.AsSpan(), p, out _);
+            generatedScanner.FindNextMatch(warmLine, p, out _);
+        }
+
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
     }
 
     [Fact]

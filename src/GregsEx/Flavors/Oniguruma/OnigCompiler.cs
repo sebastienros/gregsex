@@ -54,6 +54,7 @@ internal sealed class OnigCompiler
     // Where each counted loop whose iteration count or start a later instruction may read begins (see MemoSlots).
     private readonly List<int> _stateLoops = [];
     private bool _usesKeep;
+    private bool _usesBehind;
     private int _ids;
     private int _snapshots;
     private readonly List<int[]> _loopGroups = [];
@@ -419,6 +420,36 @@ internal sealed class OnigCompiler
         }
         var memoComplete = false;
         var memoSlots = compiler._called.Contains(0) ? null : MemoSlots(compiler._code, compiler._called, compiler._stateLoops, out memoComplete);
+        var codeList = compiler._code;
+        var exactLiteralLength = 0;
+        byte exactLiteralGroups = 0;
+        if (groupCount == 1)
+        {
+            if (codeList.Count == 3 && codeList[0] == Op.Char && codeList[1] < 128 && codeList[2] == Op.Match)
+            {
+                exactLiteralLength = 1;
+                exactLiteralGroups = 1;
+            }
+            else if (codeList.Count == 4 && codeList[0] == Op.Str && codeList[3] == Op.Match && prefix.Length == codeList[2] && codeList[2] >= 2)
+            {
+                exactLiteralLength = codeList[2];
+                exactLiteralGroups = 1;
+            }
+        }
+        else if (groupCount == 2)
+        {
+            if (codeList.Count == 7 && codeList[0] == Op.SaveOpen && codeList[1] == 1 && codeList[2] == Op.Char && codeList[3] < 128 && codeList[4] == Op.SaveClose && codeList[5] == 1 && codeList[6] == Op.Match)
+            {
+                exactLiteralLength = 1;
+                exactLiteralGroups = 2;
+            }
+            else if (codeList.Count == 8 && codeList[0] == Op.SaveOpen && codeList[1] == 1 && codeList[2] == Op.Str && codeList[5] == Op.SaveClose && codeList[6] == 1 && codeList[7] == Op.Match && prefix.Length == codeList[4] && codeList[4] >= 2)
+            {
+                exactLiteralLength = codeList[4];
+                exactLiteralGroups = 2;
+            }
+        }
+
         var program = new OnigProgram
         {
             Code = compiler._code.ToArray(),
@@ -446,6 +477,9 @@ internal sealed class OnigCompiler
             LeadingRun = leadingRun,
             UsesSearchStart = compiler._code.Count > 0 && UsesAnchor(root, OnigAnchor.SearchStart),
             UsesKeep = compiler._usesKeep,
+            UsesBehind = compiler._usesBehind,
+            ExactLiteralLength = exactLiteralLength,
+            ExactLiteralGroups = exactLiteralGroups,
             CallSaves = callSaves,
             CallSaveMax = callSaveMax,
             LoopGroups = compiler._loopGroups.ToArray(),
@@ -1371,6 +1405,7 @@ internal sealed class OnigCompiler
         var id = _ids++;
         if (behind)
         {
+            _usesBehind = true;
             var (minLen, maxLen) = Lengths(node.Child);
             Add(Op.BehindStart);
             Add(negative, id);

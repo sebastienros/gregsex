@@ -805,4 +805,99 @@ public class ScannerTests
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.Equal(0, allocated);
     }
+
+    [Fact]
+    public void ExactLiteralFastPathMatchesInterpreterAcrossShapesAndOptions()
+    {
+        string[] patterns = [";", "=>", "(a)", "(foo)", "é", "(?i)bar", @"\Gbaz"];
+        var parsed = patterns.Select(p => OnigurumaPattern.Parse(p, RegexProfiles.OnigurumaTextMate)).ToArray();
+
+        Assert.Equal(1, parsed[0].Program.ExactLiteralLength);
+        Assert.Equal(1, parsed[0].Program.ExactLiteralGroups);
+        Assert.Equal(2, parsed[1].Program.ExactLiteralLength);
+        Assert.Equal(1, parsed[1].Program.ExactLiteralGroups);
+        Assert.Equal(1, parsed[2].Program.ExactLiteralLength);
+        Assert.Equal(2, parsed[2].Program.ExactLiteralGroups);
+        Assert.Equal(3, parsed[3].Program.ExactLiteralLength);
+        Assert.Equal(2, parsed[3].Program.ExactLiteralGroups);
+        Assert.Equal(0, parsed[4].Program.ExactLiteralLength);
+        Assert.Equal(0, parsed[5].Program.ExactLiteralLength);
+        Assert.Equal(0, parsed[6].Program.ExactLiteralLength);
+
+        var scanner = new OnigurumaScanner(parsed);
+        var workspaces = parsed.Select(p => p.CreateWorkspace()).ToArray();
+        const string line = "baz => a foo é BAR ;";
+        for (var start = 0; start <= line.Length; start++)
+        {
+            var bestStart = int.MaxValue;
+            var bestIndex = -1;
+            RegexCapture[] bestCaps = [];
+            for (var i = 0; i < parsed.Length; i++)
+            {
+                var caps = new RegexCapture[parsed[i].GroupCount];
+                if (workspaces[i].FindCaptures(line, start, caps, out var range) == RegexSearchStatus.Match && range.Index < bestStart)
+                {
+                    bestStart = range.Index;
+                    bestIndex = i;
+                    bestCaps = caps;
+                }
+            }
+
+            Assert.Equal(bestIndex >= 0, scanner.FindNextMatch(line, start, out var actualIndex));
+            Assert.Equal(bestIndex, actualIndex);
+            if (bestIndex >= 0)
+            {
+                Assert.Equal(bestCaps, scanner.Captures.ToArray());
+            }
+        }
+
+        // Options still run through the matcher and enforce cancellation even on exact-literal patterns.
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        Assert.Equal(RegexSearchStatus.Cancelled, scanner.FindNextMatch(";", 0, out var idx, new RegexMatchOptions { CancellationToken = cts.Token }));
+        Assert.Equal(-1, idx);
+    }
+
+    [Fact]
+    public void LazyCaptureClearingMatchesInterpreterAcrossRepeatedAttempts()
+    {
+        // Patterns with optional capture groups, backreferences, conditionals, and nullable capture loops share one
+        // matcher register buffer across attempts; stale captures from earlier matches must never leak.
+        string[] patterns =
+        [
+            @"(a)(b)(c)?|x",
+            @"((p)?q)\2",
+            @"(u)?(?(1)v|w)",
+            @"(?:(m)?){0,2}z",
+        ];
+        var scanner = Scanner(patterns);
+        var workspaces = patterns.Select(p => OnigurumaPattern.Parse(p, RegexProfiles.OnigurumaTextMate).CreateWorkspace()).ToArray();
+        string[] inputs = ["abc x ab q pq u v w z mz"];
+        foreach (var line in inputs)
+        {
+            for (var start = 0; start <= line.Length; start++)
+            {
+                var bestStart = int.MaxValue;
+                var bestIndex = -1;
+                RegexCapture[] bestCaps = [];
+                for (var i = 0; i < patterns.Length; i++)
+                {
+                    var caps = new RegexCapture[workspaces[i].Pattern.GroupCount];
+                    if (workspaces[i].FindCaptures(line, start, caps, out var range) == RegexSearchStatus.Match && range.Index < bestStart)
+                    {
+                        bestStart = range.Index;
+                        bestIndex = i;
+                        bestCaps = caps;
+                    }
+                }
+
+                Assert.Equal(bestIndex >= 0, scanner.FindNextMatch(line, start, out var actualIndex));
+                Assert.Equal(bestIndex, actualIndex);
+                if (bestIndex >= 0)
+                {
+                    Assert.Equal(bestCaps, scanner.Captures.ToArray());
+                }
+            }
+        }
+    }
 }

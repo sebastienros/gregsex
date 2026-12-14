@@ -156,6 +156,8 @@ internal sealed class CoreKernelInterpreter
     // A CoreKernel delegate over this interpreter: the same shape the executors take from the source generator.
     internal CoreKernel AsKernel() => Run;
 
+    internal CoreMatchAtKernel AsMatchAtKernel() => MatchAt;
+
     private Instr Decode(CoreKernelPlan plan, int i, Dictionary<int, int> openIndex)
     {
         ref readonly var n = ref plan.Nodes[i];
@@ -478,7 +480,14 @@ internal sealed class CoreKernelInterpreter
     }
 
     internal int Run(ReadOnlySpan<char> input, int startAt, Span<int> caps, Span<int> stack, long maxSteps, ref long work, ref KernelGuard guard)
+        => Execute(input, startAt, startAt, singleStart: false, caps, stack, maxSteps, ref work, ref guard, out _);
+
+    internal int MatchAt(ReadOnlySpan<char> input, int pos, int searchStart, Span<int> caps, Span<int> stack, long maxSteps, ref long work, ref KernelGuard guard, out int leadingEnd)
+        => Execute(input, pos, searchStart, singleStart: true, caps, stack, maxSteps, ref work, ref guard, out leadingEnd);
+
+    private int Execute(ReadOnlySpan<char> input, int startAt, int searchStart, bool singleStart, Span<int> caps, Span<int> stack, long maxSteps, ref long work, ref KernelGuard guard, out int leadingEnd)
     {
+        leadingEnd = -1;
         ref var code = ref _code[0];
         ref var inp = ref MemoryMarshal.GetReference(input);
         ref var st = ref MemoryMarshal.GetReference(stack);
@@ -492,6 +501,16 @@ internal sealed class CoreKernelInterpreter
         var start = startAt;
         var lastStart = len - _minLength;
         int p = 0, sp = 0, fp = -1, cfp = -1, lim = len, resume = 0, b = 0, c = 0, end = 0, pc = 0, id = 0, r = 0, d = 0, ci = 0;
+
+        if (singleStart)
+        {
+            if (start > lastStart || (_anchored && start > 0))
+            {
+                goto noMatch;
+            }
+
+            goto attempt;
+        }
 
         if (_requiredLiteral is { } required)
         {
@@ -591,11 +610,17 @@ internal sealed class CoreKernelInterpreter
             goto surrogate;
         }
 
+    attempt:
         w++;
         resume = 0;
-        for (var s = 0; s < _slots; s++)
+        if (_slots == 2)
         {
-            Unsafe.Add(ref cp, s) = -1;
+            cp = -1;
+            Unsafe.Add(ref cp, 1) = -1;
+        }
+        else
+        {
+            caps.Slice(0, _slots).Fill(-1);
         }
 
         sp = 0;
@@ -774,7 +799,7 @@ internal sealed class CoreKernelInterpreter
                         goto surrogate;
                     }
 
-                    if ((o.Flags & LeadingRun) != 0)
+                    if ((o.Flags & LeadingRun) != 0 && resume == 0)
                     {
                         resume = end + 1;
                     }
@@ -912,7 +937,7 @@ internal sealed class CoreKernelInterpreter
                     pc = o.Next;
                     continue;
                 case Op.AssertSearchStart:
-                    if (p != startAt)
+                    if (p != searchStart)
                     {
                         goto fail;
                     }
@@ -1274,6 +1299,12 @@ internal sealed class CoreKernelInterpreter
         }
 
     advance:
+        if (singleStart)
+        {
+            leadingEnd = resume > 0 ? resume - 1 : -1;
+            goto noMatch;
+        }
+
         if (_sticky)
         {
             goto noMatch;
@@ -1368,8 +1399,13 @@ internal static class InterpretedKernels
 
     internal static bool TryCreate(CoreKernelPlan plan, long maxAdditionalBytes, out CoreKernel? plain, out CoreKernel? capture,
         out long bytes, out string reason)
+        => TryCreate(plan, maxAdditionalBytes, out plain, out capture, out _, out bytes, out reason);
+
+    internal static bool TryCreate(CoreKernelPlan plan, long maxAdditionalBytes, out CoreKernel? plain, out CoreKernel? capture,
+        out CoreMatchAtKernel? matchAt, out long bytes, out string reason)
     {
         plain = capture = null;
+        matchAt = null;
         bytes = EstimateBytes(plan);
         if (bytes > maxAdditionalBytes)
         {
@@ -1377,8 +1413,20 @@ internal static class InterpretedKernels
             return false;
         }
 
-        plain = new CoreKernelInterpreter(plan, trackCaptures: false).AsKernel();
-        capture = plan.GroupCount == 1 ? plain : new CoreKernelInterpreter(plan, trackCaptures: true).AsKernel();
+        var plainInterpreter = new CoreKernelInterpreter(plan, trackCaptures: false);
+        plain = plainInterpreter.AsKernel();
+        if (plan.GroupCount == 1)
+        {
+            capture = plain;
+            matchAt = plainInterpreter.AsMatchAtKernel();
+        }
+        else
+        {
+            var captureInterpreter = new CoreKernelInterpreter(plan, trackCaptures: true);
+            capture = captureInterpreter.AsKernel();
+            matchAt = captureInterpreter.AsMatchAtKernel();
+        }
+
         reason = string.Empty;
         return true;
     }
