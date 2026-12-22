@@ -13,6 +13,20 @@ classified, never silently substituted. Choosing Unicode 17 does not change the
 ECMAScript grammar edition or property-name admission whitelist; property values,
 classification, identifiers, casing and Emoji strings come from the selected data.
 
+`EcmaScriptProfile.Proposals` admits grammar that edition 16 does not have. It
+defaults to `None`: every other constructor, preset, flag-parsing overload and
+generated pattern keeps the edition 16 grammar and its early errors. A profile
+that selects a proposal names it in `Id` (`EcmaScript2025+BufferBoundaries`).
+Proposals are not part of the ES-001 through ES-020 inventory below.
+
+`EcmaScriptProposals.BufferBoundaries` admits the
+[RegExp buffer boundaries](https://github.com/tc39/proposal-regexp-buffer-boundaries)
+under u and v: `\A` is `(?-m:^)`, `\z` is `(?-m:$)`, and `\Z` is
+`(?=(?:\r\n|[\n\r\u2028\u2029])?(?-m:$))`. The parser lowers them to the
+existing Start, End and Lookahead nodes. A quantifier after one, or one inside a
+class, is an early error. Legacy mode is unaffected: there `\A`, `\z` and `\Z`
+stay Annex B identity escapes.
+
 Admit all eight flags `d g i m s u v y`; legacy means neither u nor v. Admit
 [§22.2](https://tc39.es/ecma262/2025/multipage/text-processing.html#sec-regexp-regular-expression-objects)
 in full, including modifiers and disjoint duplicate names.

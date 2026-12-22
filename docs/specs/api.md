@@ -55,6 +55,12 @@ same selection, including interpreted generated-pattern fallback. Generated
 patterns diagnose unsupported versions/flavor combinations as `GREGEX005`.
 PCRE2 10.46, Oniguruma 6.9.10, POSIX and RegularCore do not acquire an arbitrary Unicode override.
 
+`EcmaScriptProposals` selects ECMAScript proposals, currently `BufferBoundaries`.
+`EcmaScriptProfile` accepts it in a constructor overload of its own and exposes
+it as the get-only `Proposals`; undefined bits throw `ArgumentOutOfRangeException`.
+`[GeneratedPattern]` has no such selection and stays on edition 16. The
+[ECMAScript contract](ecmascript.md) defines what each member admits.
+
 Enum members may be marked obsolete individually in future releases, with a
 documented migration period before removal. No member is currently obsolete.
 Deprecation must not silently redirect an existing version to another dataset.

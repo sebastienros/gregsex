@@ -157,7 +157,8 @@ public class Pcre2PreparedResourceTests
         var cancellation = TestContext.Current.CancellationToken;
         var callbacks = new Pcre2CharCallbacks(Match: (in _, __) =>
         { entered.Set(); if (!release.Wait(TimeSpan.FromSeconds(10), cancellation)) { throw new TimeoutException(); } return 0; });
-        var operation = Task.Run(() => workspace.Match("a", 0, new Pcre2OffsetPair[2], callbacks: callbacks), TestContext.Current.CancellationToken);
+        // A dedicated thread: under parallel test load a thread-pool item can wait longer than the timeout below to start.
+        var operation = Task.Factory.StartNew(() => workspace.Match("a", 0, new Pcre2OffsetPair[2], callbacks: callbacks), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         try
         {
             Assert.True(entered.Wait(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));

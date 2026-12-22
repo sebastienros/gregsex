@@ -31,6 +31,20 @@ if (EcmaScriptProfile.TryParseFlags("giv", out var profile, out var diagnostic, 
 }
 ```
 
+## Proposals
+
+Syntax that is not in edition 16 is off unless the profile selects it. `EcmaScriptProposals.BufferBoundaries` adds the
+[buffer boundaries](https://github.com/tc39/proposal-regexp-buffer-boundaries) `\A` (start of the input), `\z` (end of the
+input) and `\Z` (end of the input, or before one final line terminator) under `u` and `v`, whatever the `m` flag says:
+
+```csharp
+var profile = new EcmaScriptProfile(
+    EcmaScriptFlags.Unicode | EcmaScriptFlags.Multiline,
+    UnicodeVersion.Unicode17_0,
+    EcmaScriptProposals.BufferBoundaries);
+var pattern = RegexPattern.Parse(@"\A#.*$", profile);
+```
+
 ## Stateful host operations (`EcmaScriptMatcher`)
 
 Bind an ECMAScript `RegexPattern` to an `EcmaScriptMatcher` for JavaScript host operations (`Exec`, `ExecNext`, `Test`,
