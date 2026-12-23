@@ -1,0 +1,38 @@
+{
+  "counts": {
+    "aliases": 887,
+    "binary_properties": 53,
+    "category_values": 38,
+    "finite_strings": 5540,
+    "intervals": 23576,
+    "legacy_uppercase": 1173,
+    "literal_bytes": 25270,
+    "properties": 456,
+    "script_values": 179,
+    "static_image_bytes": 344304,
+    "string_codepoints": 22432,
+    "string_properties": {
+      "Basic_Emoji": 1409,
+      "Emoji_Keycap_Sequence": 12,
+      "RGI_Emoji": 3972,
+      "RGI_Emoji_Flag_Sequence": 259,
+      "RGI_Emoji_Modifier_Sequence": 675,
+      "RGI_Emoji_Tag_Sequence": 3,
+      "RGI_Emoji_ZWJ_Sequence": 1614
+    },
+    "unicode_fold": 1533
+  },
+  "data_id": "Unicode-18.0.0+Emoji-18.0",
+  "generator_sha256": "9183793fb2a2201ad3845d737dba2b389c20daf3451a11efbb6aba96b8dfba42",
+  "input_manifest_sha256": "f1d4f605996bd5ece4cc33393f90e4942fd579917c7ca10b5ac4d0e913ccf78b",
+  "outputs": {
+    "src/GregsEx/Flavors/EcmaScript/Unicode/GeneratedUnicode18Tables.cs": {
+      "length": 622548,
+      "sha256": "636e5ca9988ebb9225987c8c0fcbd6584e9901497d7b8a08ff6527acdd15718a"
+    },
+    "test/GregsEx.Tests/Flavors/EcmaScript/Unicode/Unicode18Inventory.g.cs": {
+      "length": 65627,
+      "sha256": "051facc45a6e2573d6353f137c38ed06dad0fa740a53a93939ce7ed6477e931b"
+    }
+  }
+}

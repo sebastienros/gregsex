@@ -83,21 +83,24 @@ public class PatternGeneratorTests
     }
 
     [Theory]
-    [InlineData("EcmaScriptFlags.IgnoreCase")]
-    [InlineData("XPathFlags.IgnoreCase")]
-    [InlineData("GeneratedPatternFlavor.Xsd")]
-    public void Unicode17SelectionIsRetainedInGeneratedProfiles(string flavor)
+    [InlineData("EcmaScriptFlags.IgnoreCase", "UnicodeVersion.Unicode17_0")]
+    [InlineData("XPathFlags.IgnoreCase", "UnicodeVersion.Unicode17_0")]
+    [InlineData("GeneratedPatternFlavor.Xsd", "UnicodeVersion.Unicode17_0")]
+    [InlineData("EcmaScriptFlags.IgnoreCase", "UnicodeVersion.Unicode18_0")]
+    [InlineData("XPathFlags.IgnoreCase", "UnicodeVersion.Unicode18_0")]
+    [InlineData("GeneratedPatternFlavor.Xsd", "UnicodeVersion.Unicode18_0")]
+    public void UnicodeSelectionIsRetainedInGeneratedProfiles(string flavor, string version)
     {
-        var result = Run(Wrap($$"""[GeneratedPattern("((a)|b)+c", {{flavor}}, UnicodeVersion = UnicodeVersion.Unicode17_0)] public static partial RegexPattern P();"""));
+        var result = Run(Wrap($$"""[GeneratedPattern("((a)|b)+c", {{flavor}}, UnicodeVersion = {{version}})] public static partial RegexPattern P();"""));
         Assert.Empty(result.Diagnostics);
         var text = string.Join("\n", result.GeneratedTrees.Select(t => t.GetText().ToString()));
         Assert.Contains("WithGeneratedKernels", text);
-        Assert.Contains("UnicodeVersion.Unicode17_0", text);
+        Assert.Contains(version, text);
     }
 
     [Theory]
     [InlineData("EcmaScriptFlags.None", "(UnicodeVersion)0")]
-    [InlineData("XPathFlags.None", "(UnicodeVersion)1800")]
+    [InlineData("XPathFlags.None", "(UnicodeVersion)1900")]
     [InlineData("GeneratedPatternFlavor.Xsd", "(UnicodeVersion)(-1)")]
     [InlineData("RegularCoreFlags.None", "UnicodeVersion.Unicode17_0")]
     [InlineData("Pcre2CompileFlags.None", "UnicodeVersion.Unicode17_0")]

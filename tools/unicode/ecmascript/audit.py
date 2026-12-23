@@ -1,4 +1,4 @@
-"""Independent fixed-input audits of both emitted C# datasets against originals.
+"""Independent fixed-input audits of every emitted C# dataset against originals.
 Does not import the generator. Source sets are enumerated independently; no host
 Unicode APIs or .NET/runtime categories enter expected membership.
 """
@@ -10,8 +10,8 @@ def audit(version,folder):
  I=folder/'inputs'
  table_class=f'GeneratedUnicode{"" if version==16 else version}Tables'
  inventory_class=f'Unicode{"" if version==16 else version}Inventory'
- text=(REPO/f'src/GregsEx/Flavors/EcmaScript/Unicode/{table_class}.cs').read_text()
- manifest=json.loads((folder/'inputs.sha256.json').read_text())
+ text=(REPO/f'src/GregsEx/Flavors/EcmaScript/Unicode/{table_class}.cs').read_text(encoding='utf-8')
+ manifest=json.loads((folder/'inputs.sha256.json').read_text(encoding='utf-8'))
  actual={p.relative_to(I).as_posix():{'length':len(p.read_bytes()),'sha256':hashlib.sha256(p.read_bytes()).hexdigest()} for p in I.rglob('*') if p.is_file()}
  assert actual==manifest['files'],'source inventory/hash/length mismatch'
  if 'archive' in manifest['ucd_delivery']:
@@ -20,13 +20,13 @@ def audit(version,folder):
   with zipfile.ZipFile(archive) as source:
    for name in actual:
     if name.startswith('ucd/'):assert source.read(name[4:])==(I/name).read_bytes(),name
- assert f'Version {version}.0.0' in (I/'ucd/ReadMe.txt').read_text()
- assert all(f'# Version: {version}.0' in (I/n).read_text() for n in ['emoji-sequences.txt','emoji-zwj-sequences.txt'])
+ assert f'version {version}.0.0' in (I/'ucd/ReadMe.txt').read_text(encoding='utf-8').lower()
+ assert all(f'# Version: {version}.0' in (I/n).read_text(encoding='utf-8') for n in ['emoji-sequences.txt','emoji-zwj-sequences.txt'])
  assert (I/'ecma-property-tables.json').read_bytes()==(ROOT/'inputs/ecma-property-tables.json').read_bytes()
  assert (I/'LICENSE.txt').read_bytes()==(ROOT/'inputs/LICENSE.txt').read_bytes()
  assert f'internal static class {table_class}\n' in text
  def rows(name):
-  for line in (I/name).read_text().splitlines():
+  for line in (I/name).read_text(encoding='utf-8').splitlines():
    line=line.partition('#')[0].strip()
    if line:yield [v.strip() for v in line.split(';')]
  def codes(field):
@@ -87,7 +87,7 @@ def audit(version,folder):
  for name,s in scripts.items():assert emitted('Script',name)==s,('script',name)
  for name,s in ext.items():assert emitted('ScriptExtensions',name)==s,('scx',name)
  # Independently recover exact edition16 admission and aliases from retained cells.
- admission=json.loads((I/'ecma-property-tables.json').read_text())
+ admission=json.loads((I/'ecma-property-tables.json').read_text(encoding='utf-8'))
  admitted_aliases={}
  for kind in ['binary','nonbinary']:
   current=None;mapping={}
@@ -146,7 +146,7 @@ def audit(version,folder):
   assert len(pairs)==len(expected) and dict(pairs)==expected,method
   kinds=['Script','ScriptExtensions'] if method=='ScriptAlias' else [{'CategoryAlias':'GeneralCategory','BinaryAlias':'Binary','StringAlias':'String'}[method]]
   for kind in kinds:vectors.extend((kind,a,c) for a,c in expected.items())
- inventory=(REPO/f'test/GregsEx.Tests/Flavors/EcmaScript/Unicode/{inventory_class}.g.cs').read_text()
+ inventory=(REPO/f'test/GregsEx.Tests/Flavors/EcmaScript/Unicode/{inventory_class}.g.cs').read_text(encoding='utf-8')
  assert f'internal static class {inventory_class}\n' in inventory
  inventory_aliases=re.findall(r'\("([^"]+)","([^"]+)","([^"]+)"\)',inventory)
  assert sorted(inventory_aliases)==sorted(vectors)
@@ -162,7 +162,7 @@ def audit(version,folder):
  literal_bytes=sum(32+2*len(n) for n in literal_names)
  assert int(re.search(r'StaticImageBytes = (\d+);',text)[1])==image
  assert int(re.search(r'LiteralBytes = (\d+);',text)[1])==literal_bytes
- metadata=json.loads((folder/'outputs.json').read_text())
+ metadata=json.loads((folder/'outputs.json').read_text(encoding='utf-8'))
  assert metadata['data_id']==f'Unicode-{version}.0.0+Emoji-{version}.0'
  assert metadata['generator_sha256']==hashlib.sha256((ROOT/'generate.py').read_bytes()).hexdigest()
  assert metadata['input_manifest_sha256']==hashlib.sha256((folder/'inputs.sha256.json').read_bytes()).hexdigest()
@@ -177,4 +177,4 @@ def audit(version,folder):
  print(json.dumps({'data_id':f'Unicode-{version}.0.0+Emoji-{version}.0','audit':'passed','properties':len(directory),'binary':len(binary),'script_values':len(scripts),'string_properties':{n:len(s) for n,s in sorted(source_strings.items())},'unicode_fold':len(fold),'legacy_uppercase':len(legacy),'static_image_bytes':image,'literal_bytes':literal_bytes,'generated_sha256':hashlib.sha256(text.encode()).hexdigest()},sort_keys=True))
 
 if __name__=='__main__':
- for version,folder in [(16,ROOT),(17,ROOT/'17.0.0')]:audit(version,folder)
+ for version,folder in [(16,ROOT),(17,ROOT/'17.0.0'),(18,ROOT/'18.0.0')]:audit(version,folder)

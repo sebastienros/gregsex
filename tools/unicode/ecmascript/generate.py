@@ -1,4 +1,4 @@
-"""Fixed-input Unicode16/17 and Emoji16/17 generator. No network, host Unicode or CLI parser.
+"""Fixed-input Unicode16/17/18 and Emoji16/17/18 generator. No network, host Unicode or CLI parser.
 Run from any directory with python3 tools/unicode/ecmascript/generate.py.
 All inputs must match inputs.sha256.json before any output is written.
 """
@@ -36,6 +36,8 @@ def subtract(xs,ys):
  return out
 
 def cs(s):return json.dumps(s,ensure_ascii=True)
+# The manifests hash the bytes written here, so they must not depend on the host's line endings.
+def write(path,text):path.write_bytes(text.encode('utf-8'))
 def blob(name,values):
  # Primitive constant spans lower to static image data under .NET10; no arrays.
  result=f'    internal static ReadOnlySpan<int> {name} => [\n'
@@ -62,7 +64,7 @@ def generate(version,folder):
   d={}
   for row in lines(n):d.setdefault(row[1],[]).append(span(row[0]))
   return {k:merge(v) for k,v in d.items()}
- manifest=json.loads((folder/'inputs.sha256.json').read_text())
+ manifest=json.loads((folder/'inputs.sha256.json').read_text(encoding='utf-8'))
  actual={p.relative_to(INPUT).as_posix():{'length':len(p.read_bytes()),'sha256':digest(p.read_bytes())} for p in sorted(INPUT.rglob('*')) if p.is_file()}
  assert actual==manifest['files'], 'input digest/length/file inventory mismatch'
  if 'archive' in manifest['ucd_delivery']:
@@ -72,9 +74,9 @@ def generate(version,folder):
   with zipfile.ZipFile(archive) as source:
    for name in actual:
     if name.startswith('ucd/'):assert source.read(name[4:])==(INPUT/name).read_bytes(),name
- assert f'Version {version}.0.0' in read('ucd/ReadMe.txt')
+ assert f'version {version}.0.0' in read('ucd/ReadMe.txt').lower()
  assert all(f'# Version: {version}.0' in read(n) for n in ['emoji-sequences.txt','emoji-zwj-sequences.txt'])
- # Both datasets use the exact same ECMA-262 edition16 admission whitelist.
+ # Every dataset uses the exact same ECMA-262 edition16 admission whitelist.
  assert (INPUT/'ecma-property-tables.json').read_bytes()==(ROOT/'inputs/ecma-property-tables.json').read_bytes()
  assert (INPUT/'LICENSE.txt').read_bytes()==(ROOT/'inputs/LICENSE.txt').read_bytes()
  admitted=json.loads(read('ecma-property-tables.json'))
@@ -176,8 +178,8 @@ def generate(version,folder):
   code+='        return null;\n    }\n'
  code+='}\n'
  OUT.mkdir(parents=True,exist_ok=True);TEST.mkdir(parents=True,exist_ok=True)
- (OUT/f'{table_class}.cs').write_text(code)
- # License bytes are identical for both retained versions; do not rewrite runtime notices for17.
+ write(OUT/f'{table_class}.cs',code)
+ # License bytes are identical for every retained version; only16 writes the runtime notice.
  if version==16:(OUT/'Unicode-LICENSE.txt').write_bytes((INPUT/'LICENSE.txt').read_bytes())
  # Runtime verification fixtures originate from pinned sources, including all exact aliases.
  vectors=[]
@@ -189,13 +191,13 @@ def generate(version,folder):
  for (kind,name),xs in sorted(allprops.items()):
   test+=f'        ({cs(kind)},{cs(name)},{xs[0][0] if xs else -1},{xs[-1][1] if xs else -1},{len(xs)}),\n'
  test+='    ];\n}\n'
- (TEST/f'{inventory_class}.g.cs').write_text(test)
+ write(TEST/f'{inventory_class}.g.cs',test)
  paths=[OUT/f'{table_class}.cs',TEST/f'{inventory_class}.g.cs']
  if version==16:paths.append(OUT/'Unicode-LICENSE.txt')
  outputs={p.relative_to(REPO).as_posix():{'length':len(p.read_bytes()),'sha256':digest(p.read_bytes())} for p in paths}
  summary={'data_id':data_id,'generator_sha256':digest(Path(__file__).read_bytes()),'input_manifest_sha256':digest((folder/'inputs.sha256.json').read_bytes()),'outputs':outputs,'counts':{'properties':len(allprops),'binary_properties':len(binary_aliases),'category_values':len(set(alias_gc.values())),'script_values':len(set(alias_sc.values())),'aliases':len(vectors),'intervals':len(intervals)//2,'finite_strings':len(slices)//2,'string_codepoints':len(codepoints),'unicode_fold':len(uf),'legacy_uppercase':len(legacy),'static_image_bytes':staticbytes,'literal_bytes':literalbytes,'string_properties':{n:len(s) for n,s in sorted(stringprops.items())}}}
- (folder/'outputs.json').write_text(json.dumps(summary,indent=2,sort_keys=True)+'\n')
+ write(folder/'outputs.json',json.dumps(summary,indent=2,sort_keys=True)+'\n')
  print(json.dumps({'data_id':data_id,**summary['counts']},sort_keys=True))
 
 if __name__=='__main__':
- for version,folder in [(16,ROOT),(17,ROOT/'17.0.0')]:generate(version,folder)
+ for version,folder in [(16,ROOT),(17,ROOT/'17.0.0'),(18,ROOT/'18.0.0')]:generate(version,folder)

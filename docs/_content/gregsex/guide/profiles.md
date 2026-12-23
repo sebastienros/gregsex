@@ -36,24 +36,25 @@ Constructors remain available whenever you need custom flags, options, or Unicod
 ## Reproducible Unicode datasets
 
 ECMAScript and XML profiles bundle frozen, reproducible character classification tables independent of the host OS or
-.NET runtime version. Select `UnicodeVersion.Unicode16_0` (the default) or `UnicodeVersion.Unicode17_0` explicitly:
+.NET runtime version. Select `UnicodeVersion.Unicode16_0` (the default), `UnicodeVersion.Unicode17_0` or
+`UnicodeVersion.Unicode18_0` explicitly:
 
 ```csharp
 using GregsEx;
 
 var ecma = new EcmaScriptProfile(
     EcmaScriptFlags.UnicodeSets,
-    unicodeVersion: UnicodeVersion.Unicode17_0);
+    unicodeVersion: UnicodeVersion.Unicode18_0);
 
 var letters = RegexPattern.Parse(@"\p{L}+", ecma);
 
-var xsd = new XsdProfile(UnicodeVersion.Unicode17_0);
-var xpath = new XPathProfile(XPathFlags.IgnoreCase, UnicodeVersion.Unicode17_0);
+var xsd = new XsdProfile(UnicodeVersion.Unicode18_0);
+var xpath = new XPathProfile(XPathFlags.IgnoreCase, UnicodeVersion.Unicode18_0);
 ```
 
 - `UnicodeVersion` intentionally omits a moving `Latest` member so behavior never shifts silently on upgrade.
-- The active dataset is reflected in `profile.DataId` (for example, `Unicode-17.0.0+Emoji-17.0` or
-  `Unicode-17.0.0+XML-1.0-5e`).
+- The active dataset is reflected in `profile.DataId` (for example, `Unicode-18.0.0+Emoji-18.0` or
+  `Unicode-18.0.0+XML-1.0-5e`).
 - PCRE2 10.46 and Oniguruma 6.9.10 retain their own upstream Unicode 16.0 tables pinned to their source revisions.
 - Source-generated patterns select the same dataset via
-  `[GeneratedPattern(pattern, EcmaScriptFlags.UnicodeSets, UnicodeVersion = UnicodeVersion.Unicode17_0)]`.
+  `[GeneratedPattern(pattern, EcmaScriptFlags.UnicodeSets, UnicodeVersion = UnicodeVersion.Unicode18_0)]`.

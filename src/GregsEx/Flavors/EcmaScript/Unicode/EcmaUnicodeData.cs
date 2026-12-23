@@ -15,18 +15,14 @@ internal sealed class EcmaUnicodeData : IEcmaUnicodeData
     private static readonly Lock Gate = new();
     private static EcmaUnicodeData? _shared;
     private static EcmaUnicodeData? _shared17;
+    private static EcmaUnicodeData? _shared18;
     private readonly UnicodeVersion _version;
-    private bool IsUnicode17 => _version == UnicodeVersion.Unicode17_0;
-    public string DataId => IsUnicode17 ? "Unicode-17.0.0+Emoji-17.0" : "Unicode-16.0.0+Emoji-16.0";
+    public string DataId => UnicodeVersionPolicy.EcmaDataId(_version);
     public EcmaCaseTables CaseTables { get; }
     internal long RetainedBytes => ImageBytes(_version) + CaseTables.RetainedBytes + 64;
     internal const long ReferenceBytes = 32;
     private EcmaUnicodeData(EcmaCaseTables tables, UnicodeVersion version)
     { CaseTables = tables; _version = version; }
-
-    private static long ImageBytes(UnicodeVersion version) => version == UnicodeVersion.Unicode17_0
-        ? GeneratedUnicode17Tables.StaticImageBytes + GeneratedUnicode17Tables.LiteralBytes
-        : GeneratedUnicodeTables.StaticImageBytes + GeneratedUnicodeTables.LiteralBytes;
 
     internal static bool TryCreate(ref CompileBudget budget, out EcmaUnicodeData? data,
         out RegexDiagnostic diagnostic)
@@ -41,11 +37,9 @@ internal sealed class EcmaUnicodeData : IEcmaUnicodeData
         var source = new SourceRange(0, 0, RegexOffsetUnit.Utf16CodeUnits);
         lock (Gate)
         {
-            ref var shared = ref (version == UnicodeVersion.Unicode17_0 ? ref _shared17 : ref _shared);
-            var fold = version == UnicodeVersion.Unicode17_0
-                ? GeneratedUnicode17Tables.UnicodeFold : GeneratedUnicodeTables.UnicodeFold;
-            var upper = version == UnicodeVersion.Unicode17_0
-                ? GeneratedUnicode17Tables.LegacyUppercase : GeneratedUnicodeTables.LegacyUppercase;
+            ref var shared = ref Shared(version);
+            var fold = UnicodeFold(version);
+            var upper = LegacyUppercase(version);
             var bytes = ReferenceBytes;
             if (shared is null)
             {
@@ -106,11 +100,9 @@ internal sealed class EcmaUnicodeData : IEcmaUnicodeData
             kind = EcmaPropertyKind.GeneralCategory;
             canonical = CategoryAlias(name);
             if (canonical is null)
-            { kind = EcmaPropertyKind.Binary; canonical = IsUnicode17
-                ? GeneratedUnicode17Tables.BinaryAlias(name) : GeneratedUnicodeTables.BinaryAlias(name); }
+            { kind = EcmaPropertyKind.Binary; canonical = BinaryAlias(name); }
             if (canonical is null && unicodeSets)
-            { kind = EcmaPropertyKind.String; canonical = IsUnicode17
-                ? GeneratedUnicode17Tables.StringAlias(name) : GeneratedUnicodeTables.StringAlias(name); }
+            { kind = EcmaPropertyKind.String; canonical = StringAlias(name); }
         }
         if (canonical is null)
         {
@@ -124,35 +116,23 @@ internal sealed class EcmaUnicodeData : IEcmaUnicodeData
     public ReadOnlySpan<EcmaInterval> GetIntervals(EcmaProperty property)
     {
         var (offset, count) = IntervalSlice(property);
-        var intervals = IsUnicode17 ? GeneratedUnicode17Tables.Intervals : GeneratedUnicodeTables.Intervals;
-        return MemoryMarshal.Cast<int, EcmaInterval>(intervals).Slice(offset, count);
+        return MemoryMarshal.Cast<int, EcmaInterval>(Intervals).Slice(offset, count);
     }
 
     public ReadOnlySpan<EcmaStringSlice> GetStrings(EcmaProperty property)
     {
         if (property.Kind != EcmaPropertyKind.String)
         { _ = IntervalSlice(property); return []; }
-        var (offset, count) = IsUnicode17 ? GeneratedUnicode17Tables.StringSlice(property.CanonicalName)
-            : GeneratedUnicodeTables.StringSlice(property.CanonicalName);
-        var slices = IsUnicode17 ? GeneratedUnicode17Tables.StringSlices : GeneratedUnicodeTables.StringSlices;
-        return MemoryMarshal.Cast<int, EcmaStringSlice>(slices).Slice(offset, count);
+        var (offset, count) = StringSlice(property.CanonicalName);
+        return MemoryMarshal.Cast<int, EcmaStringSlice>(StringSlices).Slice(offset, count);
     }
 
     public ReadOnlySpan<int> GetStringCodePoints(EcmaProperty property)
     {
         _ = IntervalSlice(property);
         // String slices use global offsets; consumers always access only their slices.
-        return property.Kind == EcmaPropertyKind.String
-            ? IsUnicode17 ? GeneratedUnicode17Tables.StringCodePoints : GeneratedUnicodeTables.StringCodePoints
-            : [];
+        return property.Kind == EcmaPropertyKind.String ? StringCodePoints : [];
     }
-
-    private string? CategoryAlias(ReadOnlySpan<char> name) => IsUnicode17
-        ? GeneratedUnicode17Tables.CategoryAlias(name) : GeneratedUnicodeTables.CategoryAlias(name);
-    private string? ScriptAlias(ReadOnlySpan<char> name) => IsUnicode17
-        ? GeneratedUnicode17Tables.ScriptAlias(name) : GeneratedUnicodeTables.ScriptAlias(name);
-    private (int Offset, int Count) IntervalSlice(EcmaProperty property) => IsUnicode17
-        ? GeneratedUnicode17Tables.IntervalSlice(property) : GeneratedUnicodeTables.IntervalSlice(property);
 
     public bool IsIdentifierStart(int codePoint) => codePoint is '$' or '_' ||
         Contains(GetIntervals(new(EcmaPropertyKind.Binary, "ID_Start")), codePoint);
@@ -186,4 +166,99 @@ internal sealed class EcmaUnicodeData : IEcmaUnicodeData
         }
         return false;
     }
+
+    // Every choice between the generated tables is below; Validate has refused other versions before one is made.
+    private static ref EcmaUnicodeData? Shared(UnicodeVersion version)
+    {
+        switch (version)
+        {
+            case UnicodeVersion.Unicode18_0: return ref _shared18;
+            case UnicodeVersion.Unicode17_0: return ref _shared17;
+            default: return ref _shared;
+        }
+    }
+
+    private static long ImageBytes(UnicodeVersion version) => version switch
+    {
+        UnicodeVersion.Unicode18_0 => GeneratedUnicode18Tables.StaticImageBytes + GeneratedUnicode18Tables.LiteralBytes,
+        UnicodeVersion.Unicode17_0 => GeneratedUnicode17Tables.StaticImageBytes + GeneratedUnicode17Tables.LiteralBytes,
+        _ => GeneratedUnicodeTables.StaticImageBytes + GeneratedUnicodeTables.LiteralBytes
+    };
+
+    private static ReadOnlySpan<int> UnicodeFold(UnicodeVersion version) => version switch
+    {
+        UnicodeVersion.Unicode18_0 => GeneratedUnicode18Tables.UnicodeFold,
+        UnicodeVersion.Unicode17_0 => GeneratedUnicode17Tables.UnicodeFold,
+        _ => GeneratedUnicodeTables.UnicodeFold
+    };
+
+    private static ReadOnlySpan<int> LegacyUppercase(UnicodeVersion version) => version switch
+    {
+        UnicodeVersion.Unicode18_0 => GeneratedUnicode18Tables.LegacyUppercase,
+        UnicodeVersion.Unicode17_0 => GeneratedUnicode17Tables.LegacyUppercase,
+        _ => GeneratedUnicodeTables.LegacyUppercase
+    };
+
+    private ReadOnlySpan<int> Intervals => _version switch
+    {
+        UnicodeVersion.Unicode18_0 => GeneratedUnicode18Tables.Intervals,
+        UnicodeVersion.Unicode17_0 => GeneratedUnicode17Tables.Intervals,
+        _ => GeneratedUnicodeTables.Intervals
+    };
+
+    private ReadOnlySpan<int> StringSlices => _version switch
+    {
+        UnicodeVersion.Unicode18_0 => GeneratedUnicode18Tables.StringSlices,
+        UnicodeVersion.Unicode17_0 => GeneratedUnicode17Tables.StringSlices,
+        _ => GeneratedUnicodeTables.StringSlices
+    };
+
+    private ReadOnlySpan<int> StringCodePoints => _version switch
+    {
+        UnicodeVersion.Unicode18_0 => GeneratedUnicode18Tables.StringCodePoints,
+        UnicodeVersion.Unicode17_0 => GeneratedUnicode17Tables.StringCodePoints,
+        _ => GeneratedUnicodeTables.StringCodePoints
+    };
+
+    private (int Offset, int Count) IntervalSlice(EcmaProperty property) => _version switch
+    {
+        UnicodeVersion.Unicode18_0 => GeneratedUnicode18Tables.IntervalSlice(property),
+        UnicodeVersion.Unicode17_0 => GeneratedUnicode17Tables.IntervalSlice(property),
+        _ => GeneratedUnicodeTables.IntervalSlice(property)
+    };
+
+    private (int Offset, int Count) StringSlice(string name) => _version switch
+    {
+        UnicodeVersion.Unicode18_0 => GeneratedUnicode18Tables.StringSlice(name),
+        UnicodeVersion.Unicode17_0 => GeneratedUnicode17Tables.StringSlice(name),
+        _ => GeneratedUnicodeTables.StringSlice(name)
+    };
+
+    private string? CategoryAlias(ReadOnlySpan<char> name) => _version switch
+    {
+        UnicodeVersion.Unicode18_0 => GeneratedUnicode18Tables.CategoryAlias(name),
+        UnicodeVersion.Unicode17_0 => GeneratedUnicode17Tables.CategoryAlias(name),
+        _ => GeneratedUnicodeTables.CategoryAlias(name)
+    };
+
+    private string? ScriptAlias(ReadOnlySpan<char> name) => _version switch
+    {
+        UnicodeVersion.Unicode18_0 => GeneratedUnicode18Tables.ScriptAlias(name),
+        UnicodeVersion.Unicode17_0 => GeneratedUnicode17Tables.ScriptAlias(name),
+        _ => GeneratedUnicodeTables.ScriptAlias(name)
+    };
+
+    private string? BinaryAlias(ReadOnlySpan<char> name) => _version switch
+    {
+        UnicodeVersion.Unicode18_0 => GeneratedUnicode18Tables.BinaryAlias(name),
+        UnicodeVersion.Unicode17_0 => GeneratedUnicode17Tables.BinaryAlias(name),
+        _ => GeneratedUnicodeTables.BinaryAlias(name)
+    };
+
+    private string? StringAlias(ReadOnlySpan<char> name) => _version switch
+    {
+        UnicodeVersion.Unicode18_0 => GeneratedUnicode18Tables.StringAlias(name),
+        UnicodeVersion.Unicode17_0 => GeneratedUnicode17Tables.StringAlias(name),
+        _ => GeneratedUnicodeTables.StringAlias(name)
+    };
 }

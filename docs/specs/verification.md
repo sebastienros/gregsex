@@ -55,8 +55,8 @@ operations, Auto's interpreted kernels included, and generated kernels.
 publish and on demand, not on pull requests or main.
 
 The shared `UnicodeVersionSmoke` probe runs under unit tests, NativeAOT and
-trimmed JIT. It covers both supported Unicode versions, version-specific new
-letters/casing, native UTF-8 offsets, Auto selection and Unicode 17 generated
+trimmed JIT. It covers every supported Unicode version, version-specific new
+letters/casing, native UTF-8 offsets, Auto selection and Unicode 17 and 18 generated
 ECMAScript/XSD/XPath kernels. Default Unicode 16 corpora keep their original
 expected results and source pins. Audit each retained version independently
 with the ECMAScript/XML Unicode generation and audit scripts before changing

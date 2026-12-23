@@ -169,8 +169,8 @@
     },
     {
       "path": "tools/unicode/ecmascript/generate.py",
-      "length": 12214,
-      "sha256": "ed400407a4c859ac90e8d9279df6b8fc376a455e5eabce81301cc223190edad3"
+      "length": 12396,
+      "sha256": "9183793fb2a2201ad3845d737dba2b389c20daf3451a11efbb6aba96b8dfba42"
     },
     {
       "path": "tools/unicode/ecmascript/inputs/LICENSE.txt",
@@ -275,7 +275,7 @@
     {
       "path": "tools/unicode/ecmascript/outputs.json",
       "length": 1425,
-      "sha256": "d3e2eaab477c5f58c7905b8129a9f4f257f1afd303775c167a4f7ed99c72565e"
+      "sha256": "9374e11aab775edc59ae07aa07db1f65b70cb5a15a490b6d37e98958ab8ce864"
     }
   ]
 }

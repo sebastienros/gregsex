@@ -6,14 +6,14 @@ ROOT=HERE.parents[2]
 
 def audit(version,directory):
     inputs=directory/'inputs'
-    manifest=json.loads((directory/'inputs.json').read_text())
+    manifest=json.loads((directory/'inputs.json').read_text(encoding='utf-8'))
     assert {p.relative_to(inputs).as_posix() for p in inputs.rglob('*') if p.is_file()}==set(manifest['files'])
     for name,item in manifest['files'].items():
         raw=(inputs/name).read_bytes()
         assert len(raw)==item['bytes'] and hashlib.sha256(raw).hexdigest()==item['sha256']
-    assert f'Version {version}.0.0' in (inputs/'ReadMe.txt').read_text()
-    emitted=json.loads((directory/'emitted.json').read_text())
-    cs=(ROOT/f'src/GregsEx/Flavors/XmlShared/GeneratedXml{"" if version==16 else version}Tables.g.cs').read_text()
+    assert f'version {version}.0.0' in (inputs/'ReadMe.txt').read_text(encoding='utf-8').lower()
+    emitted=json.loads((directory/'emitted.json').read_text(encoding='utf-8'))
+    cs=(ROOT/f'src/GregsEx/Flavors/XmlShared/GeneratedXml{"" if version==16 else version}Tables.g.cs').read_text(encoding='utf-8')
     assert f'internal static class GeneratedXml{"" if version==16 else version}Tables\n' in cs
     # Verify the real shipped C# data and lookup slices, not just a sidecar hash.
     flat=[int(x) for x in re.search(r'Intervals => \[(.*?)\];',cs,re.S)[1].replace(',',' ').split()]
@@ -37,7 +37,7 @@ def audit(version,directory):
     legal=bytearray(size)
     for a,b in [(9,10),(13,13),(32,0xD7FF),(0xE000,0xFFFD),(0x10000,0x10FFFF)]: legal[a:b+1]=b'\1'*(b-a+1)
     cats=['Cn']*size; lower={}; upper={}; start=None; ranges=0
-    for line in (inputs/'UnicodeData.txt').read_text().splitlines():
+    for line in (inputs/'UnicodeData.txt').read_text(encoding='utf-8').splitlines():
         f=line.split(';'); cp=int(f[0],16)
         if ', First>' in f[1]: start=cp
         elif ', Last>' in f[1]:
@@ -46,7 +46,7 @@ def audit(version,directory):
         else: cats[cp]=f[2]
         lower[cp]=[int(f[13],16)] if f[13] else [cp]
         upper[cp]=[int(f[12],16)] if f[12] else [cp]
-    for line in (inputs/'SpecialCasing.txt').read_text().splitlines():
+    for line in (inputs/'SpecialCasing.txt').read_text(encoding='utf-8').splitlines():
         f=line.split('#')[0].split(';')
         if len(f)<5 or f[4].strip(): continue
         cp=int(f[0].strip(),16)
@@ -65,7 +65,7 @@ def audit(version,directory):
         expected=bytearray(legal[i] and (c==name if len(name)==2 else c[0]==name) for i,c in enumerate(cats))
         assert bits(emitted['tables']['category:'+name])==expected, name
     expected_blocks={}
-    for line in (inputs/'Blocks.txt').read_text().splitlines():
+    for line in (inputs/'Blocks.txt').read_text(encoding='utf-8').splitlines():
         text=line.split('#')[0].strip()
         if not text: continue
         rng,name=text.split(';'); a,b=[int(x,16) for x in rng.strip().split('..')]
@@ -111,12 +111,12 @@ def audit(version,directory):
     assert len(rows)==len(emitted['case']) and emitted['case']==sorted(emitted['case'])
     assert sum(len(rs) for rs in emitted['tables'].values())*2==len(flat)
     assert set(emitted['tables'])=={'alphabet'}|{'category:'+n for n in expected_names}|{'block:'+n for n in expected_blocks}|{'predefined:'+n for n in ['Whitespace','Digit','Word','NameStart','NameChar']}
-    metadata=json.loads((directory/'outputs.json').read_text())
+    metadata=json.loads((directory/'outputs.json').read_text(encoding='utf-8'))
     assert metadata['data_id']==f'Unicode-{version}.0.0+XML-1.0-Fifth-Edition'
     assert metadata['generator_sha256']==hashlib.sha256((HERE/'generate.py').read_bytes()).hexdigest()
     assert metadata['inputs_manifest_sha256']==hashlib.sha256((directory/'inputs.json').read_bytes()).hexdigest()
     assert metadata['counts']=={'categories':len(expected_names),'blocks':len(expected_blocks),'case_mappings':len(rows),'expansions':len(expansions),'intervals':len(flat)//2,'static_image_bytes':image,'literal_bytes':literals}
-    paths={f'src/GregsEx/Flavors/XmlShared/GeneratedXml{"" if version==16 else version}Tables.g.cs',str((directory/'emitted.json').relative_to(ROOT))}
+    paths={f'src/GregsEx/Flavors/XmlShared/GeneratedXml{"" if version==16 else version}Tables.g.cs',(directory/'emitted.json').relative_to(ROOT).as_posix()}
     assert set(metadata['outputs'])==paths
     for name,item in metadata['outputs'].items():
         raw=(ROOT/name).read_bytes()
@@ -124,4 +124,4 @@ def audit(version,directory):
     result={'data_id':f'Unicode-{version}.0.0+XML-1.0-Fifth-Edition','scalars_examined':sum(legal),'algorithmic_ranges':ranges,'categories':len(expected_names),'blocks':len(expected_blocks),'case_rows':len(rows),'expansions':len(expansions),'relation_participants':len(related),'static_image_bytes':image,'literal_bytes':literals,'outcome':'passed'}
     print(json.dumps(result,sort_keys=True))
 if __name__=='__main__':
-    for version,directory in [(16,HERE),(17,HERE/'17.0.0')]: audit(version,directory)
+    for version,directory in [(16,HERE),(17,HERE/'17.0.0'),(18,HERE/'18.0.0')]: audit(version,directory)

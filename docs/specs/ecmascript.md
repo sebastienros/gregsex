@@ -3,13 +3,13 @@
 ## Editions and data
 
 `EcmaScript2025` means edition 16 grammar and matching, with an explicit
-`Unicode-16.0.0+Emoji-16.0` (default) or `Unicode-17.0.0+Emoji-17.0` data identity,
-selected by the immutable profile's `UnicodeVersion`. This is a GregsEx reproducibility
+`Unicode-16.0.0+Emoji-16.0` (default), `Unicode-17.0.0+Emoji-17.0` or
+`Unicode-18.0.0+Emoji-18.0` data identity, selected by the immutable profile's `UnicodeVersion`. This is a GregsEx reproducibility
 choice. [ECMA §2](https://tc39.es/ecma262/2025/multipage/conformance.html) and
 [§3](https://tc39.es/ecma262/2025/multipage/normative-references.html) reference
 Unicode without an annual pin; this contract does not claim 16.0 is their
 mandated minimum or the latest Unicode. An oracle using other tables must be
-classified, never silently substituted. Choosing Unicode 17 does not change the
+classified, never silently substituted. Choosing another version does not change the
 ECMAScript grammar edition or property-name admission whitelist; property values,
 classification, identifiers, casing and Emoji strings come from the selected data.
 
@@ -68,9 +68,9 @@ and unsupported representations remain distinct from resource failures.
 Unicode generation is deterministic and runtime tables are checked in. Sources are versioned
 [UCD](https://www.unicode.org/Public/16.0.0/ucd/ReadMe.txt) and
 [Emoji](https://www.unicode.org/Public/emoji/16.0/ReadMe.txt).
-Unicode 17 inputs, source archive and hashes are separately retained under
-`tools/unicode/ecmascript/17.0.0/`; generation and independent audit cover both
-versions without replacing the Unicode 16 source snapshots or expected corpora.
+The inputs, source archive and hashes of Unicode 17 and 18 are separately retained
+under `tools/unicode/ecmascript/17.0.0/` and `18.0.0/`; generation and independent
+audit cover every version without replacing the Unicode 16 source snapshots or expected corpora.
 Record SHA256/length for every input, generator revision, output digest and
 Unicode terms/notices before claiming generated data. Required UCD inputs cover
 UnicodeData, SpecialCasing (unconditional default uppercase), CaseFolding C/S,

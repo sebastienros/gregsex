@@ -1,11 +1,12 @@
 GregsEx XML regex data notice
 
 The Xsd11 and XPath31 profiles select the frozen data identity
-Unicode-16.0.0+XML-1.0-5e or Unicode-17.0.0+XML-1.0-5e, independently of
-host Unicode/culture data. GeneratedXmlTables.g.cs and GeneratedXml17Tables.g.cs
+Unicode-16.0.0+XML-1.0-5e, Unicode-17.0.0+XML-1.0-5e or
+Unicode-18.0.0+XML-1.0-5e, independently of host Unicode/culture data.
+GeneratedXmlTables.g.cs, GeneratedXml17Tables.g.cs and GeneratedXml18Tables.g.cs
 derive category, block and full default lower/upper mapping data from the
-corresponding Unicode 16.0.0 or 17.0.0 UnicodeData.txt, Blocks.txt and unconditional
-SpecialCasing.txt. The accompanying XML-Unicode-LICENSE.txt contains the full
+corresponding Unicode 16.0.0, 17.0.0 or 18.0.0 UnicodeData.txt, Blocks.txt and
+unconditional SpecialCasing.txt. The accompanying XML-Unicode-LICENSE.txt contains the full
 Unicode License V3 copyright and permission notice.
 
 Official Unicode source files:
@@ -15,6 +16,9 @@ https://www.unicode.org/Public/16.0.0/ucd/SpecialCasing.txt
 https://www.unicode.org/Public/17.0.0/ucd/UnicodeData.txt
 https://www.unicode.org/Public/17.0.0/ucd/Blocks.txt
 https://www.unicode.org/Public/17.0.0/ucd/SpecialCasing.txt
+https://www.unicode.org/Public/18.0.0/ucd/UnicodeData.txt
+https://www.unicode.org/Public/18.0.0/ucd/Blocks.txt
+https://www.unicode.org/Public/18.0.0/ucd/SpecialCasing.txt
 
 XML character/name ranges derive from XML 1.0 Fifth Edition, productions
 [2], [4] and [4a], Recommendation 26 November 2008:
@@ -27,9 +31,9 @@ the Recommendation or an assertion of W3C endorsement.
 
 Repository provenance and reproducible offline generation/audit:
 tools/unicode/xml/inputs.json, outputs.json, generate.py and audit.py.
-Unicode17 originals and generated identities are retained under
-tools/unicode/xml/17.0.0/inputs.json and outputs.json; the same generation
-and independent audit commands validate both supported versions.
+Unicode17 and Unicode18 originals and generated identities are retained under
+tools/unicode/xml/17.0.0 and 18.0.0, in inputs.json and outputs.json; the same
+generation and independent audit commands validate every supported version.
 The generated runtime source SHA256 is
 6c08173bfa821e573d69b45e46f6a88cfbf86fc8486535215c2854f2817cd381.
 The pinned reference texts are XSD 1.1 Part 2 (2012-04-05), Appendix G,

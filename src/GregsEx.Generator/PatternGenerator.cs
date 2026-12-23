@@ -195,7 +195,7 @@ public sealed class PatternGenerator : IIncrementalGenerator
             context.ReportDiagnostic(Diagnostic.Create(InvalidMethod, location, spec.MethodName, spec.Error));
             return;
         }
-        if (spec.UnicodeVersion is not (UnicodeVersion.Unicode16_0 or UnicodeVersion.Unicode17_0) ||
+        if (!UnicodeVersionPolicy.IsSupported(spec.UnicodeVersion) ||
             (spec.UnicodeVersion != UnicodeVersion.Unicode16_0 && spec.Flavor is not ("EcmaScript" or "Xsd" or "XPath")))
         {
             context.ReportDiagnostic(Diagnostic.Create(InvalidUnicodeVersion, location, spec.MethodName));

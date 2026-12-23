@@ -7,8 +7,7 @@ public sealed class XsdProfile : RegexProfile
     /// <summary>Recommendation dated 5 April 2012.</summary>
     public override string Id => "Xsd11";
     /// <summary>Frozen Unicode categories/blocks and XML character/name rules.</summary>
-    public override string DataId => UnicodeVersion == UnicodeVersion.Unicode16_0
-        ? "Unicode-16.0.0+XML-1.0-5e" : "Unicode-17.0.0+XML-1.0-5e";
+    public override string DataId => UnicodeVersionPolicy.XmlDataId(UnicodeVersion);
     /// <summary>The immutable Unicode dataset selection; XML character/name rules remain unchanged.</summary>
     public UnicodeVersion UnicodeVersion { get; }
     /// <summary>Creates a descriptor using Unicode 16.0.0.</summary>
@@ -47,8 +46,7 @@ public sealed class XPathProfile : RegexProfile
     /// <summary>Recommendation dated 21 March 2017.</summary>
     public override string Id => "XPath31";
     /// <summary>Frozen full default case mappings, categories, blocks and XML policy.</summary>
-    public override string DataId => UnicodeVersion == UnicodeVersion.Unicode16_0
-        ? "Unicode-16.0.0+XML-1.0-5e" : "Unicode-17.0.0+XML-1.0-5e";
+    public override string DataId => UnicodeVersionPolicy.XmlDataId(UnicodeVersion);
     /// <summary>The immutable Unicode dataset selection; XML character/name rules remain unchanged.</summary>
     public UnicodeVersion UnicodeVersion { get; }
     /// <summary>Normalized flag presence; repetitions in a flag string are permitted.</summary>

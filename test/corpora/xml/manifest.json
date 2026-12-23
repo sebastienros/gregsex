@@ -52,8 +52,8 @@
     },
     {
       "path": "docs/specs/xml.md",
-      "bytes": 18231,
-      "sha256": "ed12fdcb60fb3d7a8fe38825cd908d43720738938afb57f952708b98f5883187"
+      "bytes": 18292,
+      "sha256": "7736c24b2ea2060b295f5b9148971a33b459967cd0b6c4d8ec3a4d907e3e2891"
     },
     {
       "path": "test/GregsEx.Tests/Contracts/Xml/ContractVectors.json",

@@ -41,7 +41,7 @@ dotnet add package GregsEx --prerelease
 - **Control execution strategy:** `Auto` (the default: semantic accelerators and
   interpreted kernels), the reference interpreter, and optional source-generated kernels.
 - **Deploy with NativeAOT and trimming:** every mode; GregsEx generates no code at run time.
-- **Use reproducible character rules:** select Unicode 16.0 or 17.0 in
+- **Use reproducible character rules:** select Unicode 16.0, 17.0 or 18.0 in
   ECMAScript and XML profiles. Defaults remain pinned to 16.0; PCRE2 10.46
   retains its own Unicode 16.0 compatibility data, independent of host tables.
 
@@ -74,20 +74,20 @@ Select a supported Unicode dataset explicitly when constructing a profile:
 ```csharp
 var profile = new EcmaScriptProfile(
     EcmaScriptFlags.UnicodeSets,
-    unicodeVersion: UnicodeVersion.Unicode17_0);
+    unicodeVersion: UnicodeVersion.Unicode18_0);
 var letters = RegexPattern.Parse(@"\p{L}+", profile);
 
-var xsd = new XsdProfile(UnicodeVersion.Unicode17_0);
-var xpath = new XPathProfile(unicodeVersion: UnicodeVersion.Unicode17_0);
+var xsd = new XsdProfile(UnicodeVersion.Unicode18_0);
+var xpath = new XPathProfile(unicodeVersion: UnicodeVersion.Unicode18_0);
 ```
 
-`UnicodeVersion` has explicit `Unicode16_0` and `Unicode17_0` members, not a
-moving `Latest` value. Existing constructors and presets still use Unicode 16.
+`UnicodeVersion` has explicit `Unicode16_0`, `Unicode17_0` and `Unicode18_0`
+members, not a moving `Latest` value. Existing constructors and presets still use Unicode 16.
 The selected dataset is immutable and appears in `profile.DataId`.
 ECMAScript pairs each Unicode version with the corresponding Emoji version;
-XML retains XML 1.0 Fifth Edition character/name rules for both versions.
+XML retains XML 1.0 Fifth Edition character/name rules for every version.
 Source-generated patterns select the same data with
-`[GeneratedPattern(pattern, EcmaScriptFlags.UnicodeSets, UnicodeVersion = UnicodeVersion.Unicode17_0)]`.
+`[GeneratedPattern(pattern, EcmaScriptFlags.UnicodeSets, UnicodeVersion = UnicodeVersion.Unicode18_0)]`.
 XSD and XPath convenience functions also accept a `unicodeVersion` argument.
 
 PCRE2 support is the managed standard matcher, **not** its native C ABI, native

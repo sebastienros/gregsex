@@ -17,7 +17,19 @@ internal static class UnicodeChecks
     }
     internal static void Run(UnicodeVersion version = UnicodeVersion.Unicode16_0)
     {
-        var added = version == UnicodeVersion.Unicode17_0;
+        var (aliases, boundaries) = version switch
+        {
+            UnicodeVersion.Unicode18_0 => (Unicode18Inventory.Aliases, Unicode18Inventory.Boundaries),
+            UnicodeVersion.Unicode17_0 => (Unicode17Inventory.Aliases, Unicode17Inventory.Boundaries),
+            _ => (UnicodeInventory.Aliases, UnicodeInventory.Boundaries)
+        };
+        // The counts of the independent source audit (tools/unicode/ecmascript/README.md).
+        var (intervalCount, stringCount, propertyCount, aliasCount, foldCount, upperCount) = version switch
+        {
+            UnicodeVersion.Unicode18_0 => (23576, 5540, 456, 887, 1533, 1173),
+            UnicodeVersion.Unicode17_0 => (23205, 5520, 450, 877, 1512, 1169),
+            _ => (22925, 5208, 442, 861, 1484, 1166)
+        };
         Check(Unsafe.SizeOf<EcmaInterval>() == 8 && Unsafe.SizeOf<EcmaStringSlice>() == 8 &&
             Unsafe.SizeOf<EcmaCaseMapping>() == 8, "primitive span ABI layout");
         var tiny = new CompileBudget(new RegexCompileLimits(maxPlanBytes: 1));
@@ -33,8 +45,6 @@ internal static class UnicodeChecks
         Check(EcmaUnicodeData.TryCreate(version, ref next, out var same, out _) && ReferenceEquals(data, same) &&
             next.ReservedBytes == EcmaUnicodeData.ReferenceBytes, "once-shared reference");
         Check(data!.DataId == new EcmaScriptProfile(unicodeVersion: version).DataId && data.RetainedBytes < 400000, "data identity and bounded retention");
-        var aliases = added ? Unicode17Inventory.Aliases : UnicodeInventory.Aliases;
-        var boundaries = added ? Unicode17Inventory.Boundaries : UnicodeInventory.Boundaries;
         foreach (var (kind, alias, canonical) in aliases)
         {
             var name = kind switch { "Script" => "sc", "ScriptExtensions" => "scx", _ => alias };
@@ -104,8 +114,8 @@ internal static class UnicodeChecks
                 strings++;
             }
         }
-        Check(intervals == (added ? 23205 : 22925) && strings == (added ? 5520 : 5208) &&
-            boundaries.Length == (added ? 450 : 442) && aliases.Length == (added ? 877 : 861), "complete inventory sizes");
+        Check(intervals == intervalCount && strings == stringCount &&
+            boundaries.Length == propertyCount && aliases.Length == aliasCount, "complete inventory sizes");
         Check(data.TryResolveProperty("gc", "Cs", false, out var surrogate) && In(data.GetIntervals(surrogate), 0xd800) && In(data.GetIntervals(surrogate), 0xdfff), "surrogate category");
         Check(data.TryResolveProperty("Any", "", false, out var any) && In(data.GetIntervals(any), 0xd800) && In(data.GetIntervals(any), 0x10ffff), "Any includes surrogate and maximum");
         Check(data.TryResolveProperty("sc", "Unknown", false, out var unknown) && In(data.GetIntervals(unknown), 0xd800), "script default");
@@ -137,7 +147,7 @@ internal static class UnicodeChecks
 
         var fold = data.CaseTables.UnicodeFold;
         var upper = data.CaseTables.LegacyUppercase;
-        Check(fold.Length == (added ? 1512 : 1484) && upper.Length == (added ? 1169 : 1166), "case inventory");
+        Check(fold.Length == foldCount && upper.Length == upperCount, "case inventory");
         foreach (var m in fold)
         {
             Check(Fold(fold, m.Target) == m.Target && m.Source != m.Target, "idempotent simple fold");

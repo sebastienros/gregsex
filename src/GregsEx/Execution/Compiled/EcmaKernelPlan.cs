@@ -221,15 +221,16 @@ internal static class EcmaKernelPlan
 
             if (!_literals.TryGetValue((value, true), out var cached))
             {
-                var members = _referenceClasses ? ReferenceFoldMembers(value) : FoldMembers(value);
-                if (members.Count == 1)
+                var members = _referenceClasses ? ReferenceFoldMembers(value, out var astral) : FoldMembers(value, out astral);
+                if (members.Count == 1 && !astral)
                 {
                     cached = (null, false);
                 }
                 else
                 {
-                    var cls = MakeClass(ToRanges(members), out var ok);
-                    cached = ok ? (cls, false) : default;
+                    var ranges = ToRanges(members);
+                    var cls = MakeClass(astral ? WithSurrogates(ranges) : ranges, out var ok);
+                    cached = ok ? (cls, astral) : default;
                     if (!ok)
                     {
                         Fail("A case-insensitive literal class exceeds the class bound.");
@@ -244,7 +245,7 @@ internal static class EcmaKernelPlan
 
             return cached.Class is null
                 ? Alloc(new() { Op = KernelOp.Literal, Next = next, Operand = value, Backward = _backward })
-                : Alloc(new() { Op = KernelOp.Class, Next = next, Class = cached.Class, Backward = _backward });
+                : Alloc(new() { Op = KernelOp.Class, Next = next, Class = cached.Class, SurrogateSensitive = cached.Sensitive, Backward = _backward });
         }
 
         private int GenRepeat(EcmaNode n, int next)
@@ -325,12 +326,14 @@ internal static class EcmaKernelPlan
         private FoldIndex Index => FoldIndex.For(_tables, _unicode);
 
         // Every BMP code unit whose canonical form equals that of the literal, from the fold index: the code units that fold
-        // to the literal's canonical form, that form itself unless it folds elsewhere, and the literal.
-        private List<int> FoldMembers(int value)
+        // to the literal's canonical form, that form itself unless it folds elsewhere, and the literal. A character above
+        // the BMP that folds there too makes the class surrogate sensitive.
+        private List<int> FoldMembers(int value, out bool astral)
         {
             var target = Canonical(value);
             var members = new List<int>();
             var index = Index;
+            astral = index.AstralFoldsInto([new(target, target)]);
             index.AddSourcesOf(target, members);
             if (!index.IsSource(target) && target <= 0xFFFF)
             {
@@ -346,11 +349,12 @@ internal static class EcmaKernelPlan
             return members;
         }
 
-        private List<int> ReferenceFoldMembers(int value)
+        private List<int> ReferenceFoldMembers(int value, out bool astral)
         {
             var target = Canonical(value);
             var members = new List<int>();
             var targetIsSource = false;
+            astral = false;
             foreach (var m in Mappings)
             {
                 if (m.Source == target)
@@ -358,9 +362,16 @@ internal static class EcmaKernelPlan
                     targetIsSource = true;
                 }
 
-                if (m.Source <= 0xFFFF && m.Target == target)
+                if (m.Target == target)
                 {
-                    members.Add(m.Source);
+                    if (m.Source <= 0xFFFF)
+                    {
+                        members.Add(m.Source);
+                    }
+                    else
+                    {
+                        astral = true;
+                    }
                 }
             }
             if (!targetIsSource && target <= 0xFFFF)
@@ -376,6 +387,10 @@ internal static class EcmaKernelPlan
             members.Sort();
             return members;
         }
+
+        // A surrogate-sensitive class holds every surrogate, so that a scan over it stops nowhere inside a pair.
+        private static List<CharacterRange> WithSurrogates(List<CharacterRange> ranges)
+            => CharacterRangeAlgebra.Union(ranges, [new(0xD800, 0xDFFF)]);
 
         private static List<CharacterRange> ToRanges(List<int> sorted)
         {
@@ -462,7 +477,8 @@ internal static class EcmaKernelPlan
         }
 
         // The set's BMP ranges. Folding gives each code unit the case mapping touches the membership of what it maps to, and
-        // leaves every other code unit as listed; in Unicode mode a set holding any surrogate holds all of them.
+        // leaves every other code unit as listed; in Unicode mode a set holding any surrogate holds all of them, and so does
+        // one that a character above the BMP folds into.
         private (List<CharacterRange> Ranges, bool Sensitive) SetMembers(int setId, bool fold)
         {
             var set = _program.Sets[setId];
@@ -485,7 +501,9 @@ internal static class EcmaKernelPlan
             var ranges = CharacterRangeAlgebra.Normalize(listed);
             if (fold)
             {
-                ranges = Index.Fold(ranges, sensitive ? intervals : default);
+                var folded = Index.Fold(ranges, sensitive ? intervals : default);
+                sensitive |= Index.AstralFoldsInto(ranges);
+                ranges = folded;
             }
 
             if (_unicode)
@@ -493,7 +511,7 @@ internal static class EcmaKernelPlan
                 sensitive |= CharacterRangeAlgebra.Intersects(ranges, 0xD800, 0xDFFF);
                 if (sensitive)
                 {
-                    ranges = CharacterRangeAlgebra.Union(ranges, [new(0xD800, 0xDFFF)]);
+                    ranges = WithSurrogates(ranges);
                 }
             }
 
@@ -526,6 +544,10 @@ internal static class EcmaKernelPlan
                     if (m.Source <= 0xFFFF)
                     {
                         member[m.Source] = m.Target <= 0xFFFF && source[m.Target] || m.Target > 0xFFFF && ContainsPoint(intervals, m.Target);
+                    }
+                    else
+                    {
+                        sensitive |= m.Target <= 0xFFFF && source[m.Target];
                     }
                 }
             }
@@ -621,6 +643,9 @@ internal static class EcmaKernelPlan
         // The mappings from a BMP code unit to a code point above the BMP.
         private readonly EcmaCaseMapping[] _toAstral;
 
+        // The BMP code units that a code point above the BMP maps to: U+00DF, for U+1DF95, since Unicode 18.
+        private readonly int[] _fromAstral;
+
         private FoldIndex(ReadOnlySpan<EcmaCaseMapping> mappings)
         {
             _byTarget = mappings.ToArray();
@@ -642,19 +667,39 @@ internal static class EcmaKernelPlan
             }
 
             var toAstral = new List<EcmaCaseMapping>();
+            var fromAstral = new List<int>();
             foreach (var m in mappings)
             {
                 if (m.Source <= 0xFFFF && m.Target > 0xFFFF)
                 {
                     toAstral.Add(m);
                 }
+                else if (m.Source > 0xFFFF && m.Target <= 0xFFFF)
+                {
+                    fromAstral.Add(m.Target);
+                }
             }
 
             _toAstral = toAstral.ToArray();
+            _fromAstral = fromAstral.ToArray();
         }
 
         internal static FoldIndex For(EcmaCaseTables tables, bool unicode)
             => s_indexes.GetValue(tables, static t => [new FoldIndex(t.LegacyUppercase), new FoldIndex(t.UnicodeFold)])[unicode ? 1 : 0];
+
+        // Whether a code point above the BMP maps into the given BMP ranges.
+        internal bool AstralFoldsInto(List<CharacterRange> ranges)
+        {
+            foreach (var target in _fromAstral)
+            {
+                if (CharacterRangeAlgebra.Intersects(ranges, target, target))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
 
         // The BMP code units that map to target.
         internal void AddSourcesOf(int target, List<int> into) => AddSources(target, target, into);

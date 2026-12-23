@@ -1,0 +1,41 @@
+{
+  "format": "xml-unicode-inputs-1",
+  "files": {
+    "Blocks.txt": {
+      "bytes": 11906,
+      "sha256": "a58f8d322f3c5e254f9f97b1cbf76a454a7e02de6ac35619a5e4f27aaabfd553",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/Blocks.txt",
+      "license": "https://www.unicode.org/license.txt"
+    },
+    "LICENSE.txt": {
+      "bytes": 1995,
+      "sha256": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96",
+      "url": "https://www.unicode.org/license.txt",
+      "license": "Unicode License V3"
+    },
+    "ReadMe.txt": {
+      "bytes": 729,
+      "sha256": "b0ea442f29dee90584aacd3665a6e1ce87ffc917a4d31f34e1916d2d6f7f9205",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/ReadMe.txt",
+      "license": "https://www.unicode.org/license.txt"
+    },
+    "SpecialCasing.txt": {
+      "bytes": 17422,
+      "sha256": "8538dea57c184f1ef3783885ea79677b10f6efa06423717157e63712f14d1ad2",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/SpecialCasing.txt",
+      "license": "https://www.unicode.org/license.txt"
+    },
+    "UnicodeData.txt": {
+      "bytes": 2243593,
+      "sha256": "0736451de439ae7baf1425136617da495e09ee5afbe6e394374db7009ea08950",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/UnicodeData.txt",
+      "license": "https://www.unicode.org/license.txt"
+    },
+    "XML-1.0-5e.html": {
+      "bytes": 219926,
+      "sha256": "f58a4b9e1e5b8bac13fb55c4e5c7c8c5e2c176aa45ee68e2f1ab2498511927ec",
+      "url": "https://www.w3.org/TR/2008/REC-xml-20081126/",
+      "license": "https://www.w3.org/copyright/document-license/"
+    }
+  }
+}

@@ -6,7 +6,7 @@ namespace GregsEx.Benchmarks.Release;
 [ShortRunJob]
 public class UnicodeVersionBenchmarks
 {
-    [Params(UnicodeVersion.Unicode16_0, UnicodeVersion.Unicode17_0)]
+    [Params(UnicodeVersion.Unicode16_0, UnicodeVersion.Unicode17_0, UnicodeVersion.Unicode18_0)]
     public UnicodeVersion Version { get; set; }
 
     private const string Input = "prefix ABCDE12345 suffix";

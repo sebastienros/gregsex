@@ -36,8 +36,8 @@ public enum RegexExecutionBackend { Interpreted, Compiled }
 
 The concrete profile records carry their own flag enums and version types, plus Unicode identity; XSD carries its XML character/name policy, POSIX its immutable locale provider ID/data digest, and PCRE2 its width/UTF/UCP/newline/BSR configuration. Do not represent these as arbitrary strings checked on every character. Their immutable normalized internal descriptors are built once.
 
-`UnicodeVersion` enumerates supported datasets: `Unicode16_0 = 1600` and
-`Unicode17_0 = 1700`. `EcmaScriptProfile`, `XsdProfile`, and `XPathProfile`
+`UnicodeVersion` enumerates supported datasets: `Unicode16_0 = 1600`,
+`Unicode17_0 = 1700` and `Unicode18_0 = 1800`. `EcmaScriptProfile`, `XsdProfile`, and `XPathProfile`
 expose a get-only `UnicodeVersion` property and accept `unicodeVersion` in
 their constructors. ECMAScript/XPath flag-parsing overloads also accept the
 version. Undefined enum values throw `ArgumentOutOfRangeException`; there is
@@ -46,8 +46,9 @@ and all shared presets retain Unicode 16.0 defaults. Existing constructor
 signatures remain available for binary callers.
 
 The selected version determines `DataId`: ECMAScript uses
-`Unicode-16.0.0+Emoji-16.0` or `Unicode-17.0.0+Emoji-17.0`; XSD/XPath use
-`Unicode-16.0.0+XML-1.0-5e` or `Unicode-17.0.0+XML-1.0-5e`.
+`Unicode-16.0.0+Emoji-16.0`, `Unicode-17.0.0+Emoji-17.0` or
+`Unicode-18.0.0+Emoji-18.0`; XSD/XPath use `Unicode-16.0.0+XML-1.0-5e`,
+`Unicode-17.0.0+XML-1.0-5e` or `Unicode-18.0.0+XML-1.0-5e`.
 Programs retain the immutable profile and bind that version's data at
 compilation boundaries; warmed matching uses the bound tables. Auto's kernels
 and `[GeneratedPattern(..., UnicodeVersion = ...)]` preserve the

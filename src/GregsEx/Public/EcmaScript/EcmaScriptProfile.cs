@@ -31,8 +31,7 @@ public sealed class EcmaScriptProfile : RegexProfile
     /// <summary>Pinned grammar and builtin matching identity.</summary>
     public override string Id => "EcmaScript2025";
     /// <summary>Pinned classification, case and string-property data identity.</summary>
-    public override string DataId => UnicodeVersion == UnicodeVersion.Unicode16_0
-        ? "Unicode-16.0.0+Emoji-16.0" : "Unicode-17.0.0+Emoji-17.0";
+    public override string DataId => UnicodeVersionPolicy.EcmaDataId(UnicodeVersion);
     /// <summary>The immutable Unicode and corresponding Emoji dataset selection.</summary>
     public UnicodeVersion UnicodeVersion { get; }
     /// <summary>Normalized validated flags.</summary>

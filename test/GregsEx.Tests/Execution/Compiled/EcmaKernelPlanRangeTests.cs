@@ -15,7 +15,7 @@ public class EcmaKernelPlanRangeTests
     private static readonly string[] ClassPatterns =
     [
         "[a-z]+x", "[^a-z]+x", "[A-Z0-9_]+", @"\w+@\w+", @"\W\d", @"[\s\S]x", @"[^\s]+", "[k-m]x", "k+", "K", "K+", "ſ",
-        "[ſs]+", "[ßẞ]", "[İıiI]+", "[Ā- ]x", "[À-ÿ]+", "[^Ā]x", @"\p{L}+\d",
+        "[ſs]+", "ß+x", "[ßẞ]", "[İıiI]+", "[Ā- ]x", "[À-ÿ]+", "[^Ā]x", @"\p{L}+\d",
         @"\P{Lu}x", @"[\p{Greek}\d]+", @"\p{Script=Latin}+", "[\ud800-\udfff]x", "[😀-🙏]", @"[\u{1F600}-\u{1F64F}a]",
         @"\bk\b", @"\Bs\b", "(?i:k)s", "[\\w--\\d]+", "[\\p{L}&&\\p{Lu}]+", "[[a-z]--[aeiou]]+", "Σ+σ", "[ςσ]",
     ];
@@ -27,11 +27,16 @@ public class EcmaKernelPlanRangeTests
         EcmaScriptFlags.Multiline | EcmaScriptFlags.DotAll | EcmaScriptFlags.IgnoreCase, EcmaScriptFlags.Sticky | EcmaScriptFlags.Unicode,
     ];
 
-    public static IEnumerable<TheoryDataRow<string>> Suites() => [new("corpus"), new("classes")];
+    // 18 is the first version in which a character above the BMP folds to one below it.
+    public static IEnumerable<TheoryDataRow<string, UnicodeVersion>> Suites() =>
+    [
+        new("corpus", UnicodeVersion.Unicode16_0), new("classes", UnicodeVersion.Unicode16_0),
+        new("corpus", UnicodeVersion.Unicode18_0), new("classes", UnicodeVersion.Unicode18_0)
+    ];
 
     [Theory]
     [MemberData(nameof(Suites))]
-    public void RangeClassesGiveTheReferencePlan(string suite)
+    public void RangeClassesGiveTheReferencePlan(string suite, UnicodeVersion version)
     {
         var patterns = suite == "corpus" ? EcmaCompiledDifferentialTests.Patterns : ClassPatterns;
         var planned = 0;
@@ -40,7 +45,7 @@ public class EcmaKernelPlanRangeTests
         {
             foreach (var flags in Flags)
             {
-                if (!RegexPattern.TryParse(pattern, new EcmaScriptProfile(flags), out var parsed, out _,
+                if (!RegexPattern.TryParse(pattern, new EcmaScriptProfile(flags, version), out var parsed, out _,
                         new RegexCompileOptions(executionMode: RegexExecutionMode.Interpreted)))
                 {
                     continue;

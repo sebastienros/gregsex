@@ -1,0 +1,25 @@
+{
+  "format": "xml-unicode-generation-1",
+  "data_id": "Unicode-18.0.0+XML-1.0-Fifth-Edition",
+  "generator_sha256": "d4663f260dfd7e17e29fc3170e8dcf82048e0cf67ab6af93ab410536090d6daa",
+  "inputs_manifest_sha256": "8c2c9a95a3b913a3e68c23a2f0a6f3e89077145c9f1665768864e7ad5bd05c6e",
+  "counts": {
+    "categories": 36,
+    "blocks": 356,
+    "case_mappings": 3078,
+    "expansions": 73,
+    "intervals": 7885,
+    "static_image_bytes": 100016,
+    "literal_bytes": 23188
+  },
+  "outputs": {
+    "src/GregsEx/Flavors/XmlShared/GeneratedXml18Tables.g.cs": {
+      "bytes": 215677,
+      "sha256": "bebad577a2bfb9c41147ed665575ccf9259d8013da26f8772d655e261092d6c1"
+    },
+    "tools/unicode/xml/18.0.0/emitted.json": {
+      "bytes": 170739,
+      "sha256": "ebbe3006af2b97d762a817b9e7c18183fbe7d62dde59d6b69244d638a0f9acf6"
+    }
+  }
+}

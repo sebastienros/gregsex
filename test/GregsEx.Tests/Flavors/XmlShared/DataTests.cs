@@ -30,11 +30,12 @@ public class DataTests
     }
     private static int Hex(string s) => int.Parse(s, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
     private static string InputsFor(UnicodeVersion version) => version == UnicodeVersion.Unicode16_0
-        ? Inputs : Path.Combine(Directory.GetParent(Inputs)!.FullName, "17.0.0", "inputs");
+        ? Inputs : Path.Combine(Directory.GetParent(Inputs)!.FullName, $"{(int)version / 100}.0.0", "inputs");
 
     [Theory]
     [InlineData(UnicodeVersion.Unicode16_0)]
     [InlineData(UnicodeVersion.Unicode17_0)]
+    [InlineData(UnicodeVersion.Unicode18_0)]
     public void EveryRuntimeCategoryMatchesOriginalUnicodeDataIncludingCnAndAlgorithmicRanges(UnicodeVersion version)
     {
         var data = Data(version);
@@ -57,7 +58,7 @@ public class DataTests
             }
         }
         Assert.Equal(-1, start);
-        Assert.Equal(version == UnicodeVersion.Unicode16_0 ? 19 : 20, firstLast);
+        Assert.Equal(version switch { UnicodeVersion.Unicode18_0 => 22, UnicodeVersion.Unicode17_0 => 20, _ => 19 }, firstLast);
         string[] names = ["L", "Lu", "Ll", "Lt", "Lm", "Lo", "M", "Mn", "Mc", "Me", "N", "Nd", "Nl", "No", "P", "Pc", "Pd", "Ps", "Pe", "Pi", "Pf", "Po", "Z", "Zs", "Zl", "Zp", "S", "Sm", "Sc", "Sk", "So", "C", "Cc", "Cf", "Co", "Cn"];
         foreach (var name in names)
         {
@@ -87,6 +88,7 @@ public class DataTests
     [Theory]
     [InlineData(UnicodeVersion.Unicode16_0)]
     [InlineData(UnicodeVersion.Unicode17_0)]
+    [InlineData(UnicodeVersion.Unicode18_0)]
     public void EveryRuntimeBlockMatchesOriginalBlocksAndExactLegacyAliases(UnicodeVersion version)
     {
         var data = Data(version);
@@ -116,7 +118,7 @@ public class DataTests
 
             Assert.Equal(expected, actual.ToArray());
         }
-        Assert.Equal(version == UnicodeVersion.Unicode16_0 ? 338 : 346, count);
+        Assert.Equal(version switch { UnicodeVersion.Unicode18_0 => 353, UnicodeVersion.Unicode17_0 => 346, _ => 338 }, count);
         Assert.True(data.TryGetBlock("Greek", out var greek));
         Assert.Equal(new XmlInterval(0x370, 0x3FF), Assert.Single(greek.ToArray()));
         Assert.True(data.TryGetBlock("CombiningMarksforSymbols", out var marks));
@@ -132,6 +134,7 @@ public class DataTests
     [Theory]
     [InlineData(UnicodeVersion.Unicode16_0)]
     [InlineData(UnicodeVersion.Unicode17_0)]
+    [InlineData(UnicodeVersion.Unicode18_0)]
     public void EveryRuntimeCaseMappingMatchesFullDefaultSourceSequences(UnicodeVersion version)
     {
         var data = Data(version);

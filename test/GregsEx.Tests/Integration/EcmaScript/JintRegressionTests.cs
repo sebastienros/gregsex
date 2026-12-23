@@ -299,7 +299,7 @@ public sealed class JintRegressionTests
     [InlineData("[\\uFF41-\\uFFFF]")]
     public void FoldedClassMembershipFollowsCanonicalizeOnEveryCodeUnit(string pattern)
     {
-        foreach (var version in new[] { UnicodeVersion.Unicode16_0, UnicodeVersion.Unicode17_0 })
+        foreach (var version in new[] { UnicodeVersion.Unicode16_0, UnicodeVersion.Unicode17_0, UnicodeVersion.Unicode18_0 })
         {
             foreach (var flags in new[] { EcmaScriptFlags.IgnoreCase, EcmaScriptFlags.None, EcmaScriptFlags.Unicode })
             {
@@ -355,7 +355,7 @@ public sealed class JintRegressionTests
     {
         // The set of points with a case mapping, which decides whether an i-flag literal can be planned as a plain one,
         // was rebuilt on every compile. It is cached per case-table instance, so each Unicode version keeps its own.
-        foreach (var version in new[] { UnicodeVersion.Unicode16_0, UnicodeVersion.Unicode17_0, UnicodeVersion.Unicode16_0 })
+        foreach (var version in new[] { UnicodeVersion.Unicode16_0, UnicodeVersion.Unicode17_0, UnicodeVersion.Unicode18_0, UnicodeVersion.Unicode16_0 })
         {
             var budget = new CompileBudget(new RegexCompileLimits());
             Assert.True(EcmaUnicodeData.TryCreate(version, ref budget, out var unicode, out _));
@@ -363,14 +363,15 @@ public sealed class JintRegressionTests
             {
                 var cased = EcmaAccelerator.GetCasedPoints(unicode!.CaseTables, unicodeAware);
                 Assert.Same(cased, EcmaAccelerator.GetCasedPoints(unicode.CaseTables, unicodeAware));
-                Assert.Equal(version == UnicodeVersion.Unicode17_0, cased.Contains(0xA7CF));
+                Assert.Equal(version >= UnicodeVersion.Unicode17_0, cased.Contains(0xA7CF));
+                Assert.Equal(version >= UnicodeVersion.Unicode18_0, cased.Contains(0xA7DD));
             }
 
             var flags = EcmaScriptFlags.IgnoreCase;
             Assert.True(EcmaScriptMatcher.TryParse("꟎@", new EcmaScriptProfile(flags, version), out var matcher, out _));
             using (matcher)
             {
-                Assert.Equal(version == UnicodeVersion.Unicode17_0 ? RegexSearchStatus.Match : RegexSearchStatus.NoMatch,
+                Assert.Equal(version >= UnicodeVersion.Unicode17_0 ? RegexSearchStatus.Match : RegexSearchStatus.NoMatch,
                     matcher!.Exec("x꟏@", new RegexCapture[1], out _));
             }
         }

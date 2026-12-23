@@ -1,0 +1,129 @@
+{
+  "files": {
+    "LICENSE.txt": {
+      "length": 1995,
+      "sha256": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
+    },
+    "ecma-property-tables.json": {
+      "length": 8232,
+      "sha256": "17845818f0779d0fe6b677c669a31b82c69bc318f020529b034f61c92d499993"
+    },
+    "emoji-ReadMe.txt": {
+      "length": 590,
+      "sha256": "e463dbbac9aa3f9fccd5e83d9c5c73c747cd70bcd8c6821ff236028fe1f06eae"
+    },
+    "emoji-sequences.txt": {
+      "length": 197000,
+      "sha256": "1823dce71f3dd9cb0ad1976797baee4ffbdc1909756f43af8ce4c57f732843a4"
+    },
+    "emoji-zwj-sequences.txt": {
+      "length": 277215,
+      "sha256": "f61b5213bdf85a57741a9f903cb38d0f39a3d13be6ff4aca3b39857e859a9191"
+    },
+    "ucd/CaseFolding.txt": {
+      "length": 88776,
+      "sha256": "a004797658a457bec4dc11683e39f69249ea3b595b752dbea6721c4c9f587b0d"
+    },
+    "ucd/DerivedCoreProperties.txt": {
+      "length": 1159889,
+      "sha256": "09c928886a178fcafd93c29e4bd59073a058e5a100b716d425cb563ab50f68c9"
+    },
+    "ucd/DerivedNormalizationProps.txt": {
+      "length": 1396877,
+      "sha256": "98ac7f67d985fe781e317f6182e885e94cabb0c314769e6dd73e48b226931ccd"
+    },
+    "ucd/PropList.txt": {
+      "length": 149040,
+      "sha256": "f438f532e8737bb8a2702126cdf9c4af5e357c58c7acf9d9eb2fc7c1a1d955d6"
+    },
+    "ucd/PropertyAliases.txt": {
+      "length": 9900,
+      "sha256": "83b8df695f9da543dba02b0be2b8bd72f0b52836ad264be113c6d285021ef025"
+    },
+    "ucd/PropertyValueAliases.txt": {
+      "length": 83536,
+      "sha256": "06c4c8eaf7b0bf34abe73b113da1215bd784ac254d4c223600b90267caa4bbbd"
+    },
+    "ucd/ReadMe.txt": {
+      "length": 729,
+      "sha256": "b0ea442f29dee90584aacd3665a6e1ce87ffc917a4d31f34e1916d2d6f7f9205"
+    },
+    "ucd/ScriptExtensions.txt": {
+      "length": 21145,
+      "sha256": "5c9d34a922f687726f2a8bcf57d49f905987e51f1b21b58c95a00fbe255cec23"
+    },
+    "ucd/Scripts.txt": {
+      "length": 196089,
+      "sha256": "0071fd81b6aeae25f6e8bce8efec3066a6476a91b49bdb2f52dc76e817862a6a"
+    },
+    "ucd/SpecialCasing.txt": {
+      "length": 17422,
+      "sha256": "8538dea57c184f1ef3783885ea79677b10f6efa06423717157e63712f14d1ad2"
+    },
+    "ucd/UnicodeData.txt": {
+      "length": 2243593,
+      "sha256": "0736451de439ae7baf1425136617da495e09ee5afbe6e394374db7009ea08950"
+    },
+    "ucd/emoji/emoji-data.txt": {
+      "length": 108719,
+      "sha256": "80d00f8e616a0ef27fd6b8de3b758c06383b5d917e2977709578e68baf733bf1"
+    },
+    "ucd/extracted/DerivedBinaryProperties.txt": {
+      "length": 18081,
+      "sha256": "f4336d325727d94c31f06b660488f5213a5b6f6cf8bb55b090f87bac704805a5"
+    },
+    "ucd/extracted/DerivedGeneralCategory.txt": {
+      "length": 282143,
+      "sha256": "d6b151d2d40ee9b1876d26f417980f45ffae47b6055ccf7203cb31f07a030f94"
+    }
+  },
+  "licenses": {
+    "LICENSE.txt": "https://www.unicode.org/license.txt",
+    "ecma-property-tables.json": "https://tc39.es/ecma262/2025/multipage/#sec-copyright-and-software-license",
+    "emoji-ReadMe.txt": "https://www.unicode.org/license.txt",
+    "emoji-sequences.txt": "https://www.unicode.org/license.txt",
+    "emoji-zwj-sequences.txt": "https://www.unicode.org/license.txt",
+    "ucd/CaseFolding.txt": "https://www.unicode.org/license.txt",
+    "ucd/DerivedCoreProperties.txt": "https://www.unicode.org/license.txt",
+    "ucd/DerivedNormalizationProps.txt": "https://www.unicode.org/license.txt",
+    "ucd/PropList.txt": "https://www.unicode.org/license.txt",
+    "ucd/PropertyAliases.txt": "https://www.unicode.org/license.txt",
+    "ucd/PropertyValueAliases.txt": "https://www.unicode.org/license.txt",
+    "ucd/ReadMe.txt": "https://www.unicode.org/license.txt",
+    "ucd/ScriptExtensions.txt": "https://www.unicode.org/license.txt",
+    "ucd/Scripts.txt": "https://www.unicode.org/license.txt",
+    "ucd/SpecialCasing.txt": "https://www.unicode.org/license.txt",
+    "ucd/UnicodeData.txt": "https://www.unicode.org/license.txt",
+    "ucd/emoji/emoji-data.txt": "https://www.unicode.org/license.txt",
+    "ucd/extracted/DerivedBinaryProperties.txt": "https://www.unicode.org/license.txt",
+    "ucd/extracted/DerivedGeneralCategory.txt": "https://www.unicode.org/license.txt"
+  },
+  "sources": {
+    "LICENSE.txt": "https://www.unicode.org/license.txt",
+    "ecma-property-tables.json": "https://tc39.es/ecma262/2025/multipage/text-processing.html (tables69-71 exact code cells)",
+    "emoji-ReadMe.txt": "https://www.unicode.org/Public/18.0.0/emoji/ReadMe.txt",
+    "emoji-sequences.txt": "https://www.unicode.org/Public/18.0.0/emoji/emoji-sequences.txt",
+    "emoji-zwj-sequences.txt": "https://www.unicode.org/Public/18.0.0/emoji/emoji-zwj-sequences.txt",
+    "ucd/CaseFolding.txt": "https://www.unicode.org/Public/18.0.0/ucd/CaseFolding.txt",
+    "ucd/DerivedCoreProperties.txt": "https://www.unicode.org/Public/18.0.0/ucd/DerivedCoreProperties.txt",
+    "ucd/DerivedNormalizationProps.txt": "https://www.unicode.org/Public/18.0.0/ucd/DerivedNormalizationProps.txt",
+    "ucd/PropList.txt": "https://www.unicode.org/Public/18.0.0/ucd/PropList.txt",
+    "ucd/PropertyAliases.txt": "https://www.unicode.org/Public/18.0.0/ucd/PropertyAliases.txt",
+    "ucd/PropertyValueAliases.txt": "https://www.unicode.org/Public/18.0.0/ucd/PropertyValueAliases.txt",
+    "ucd/ReadMe.txt": "https://www.unicode.org/Public/18.0.0/ucd/ReadMe.txt",
+    "ucd/ScriptExtensions.txt": "https://www.unicode.org/Public/18.0.0/ucd/ScriptExtensions.txt",
+    "ucd/Scripts.txt": "https://www.unicode.org/Public/18.0.0/ucd/Scripts.txt",
+    "ucd/SpecialCasing.txt": "https://www.unicode.org/Public/18.0.0/ucd/SpecialCasing.txt",
+    "ucd/UnicodeData.txt": "https://www.unicode.org/Public/18.0.0/ucd/UnicodeData.txt",
+    "ucd/emoji/emoji-data.txt": "https://www.unicode.org/Public/18.0.0/ucd/emoji/emoji-data.txt",
+    "ucd/extracted/DerivedBinaryProperties.txt": "https://www.unicode.org/Public/18.0.0/ucd/extracted/DerivedBinaryProperties.txt",
+    "ucd/extracted/DerivedGeneralCategory.txt": "https://www.unicode.org/Public/18.0.0/ucd/extracted/DerivedGeneralCategory.txt"
+  },
+  "ucd_delivery": {
+    "archive": "UCD.zip",
+    "length": 5657953,
+    "sha256": "7b3e555514060b92290d154f53655c5eb0fa62b16eb04c03434ff72d1a66a0d8",
+    "url": "https://www.unicode.org/Public/18.0.0/ucd/UCD.zip",
+    "verified": "Every retained ucd file exactly matches its archive member bytes."
+  }
+}

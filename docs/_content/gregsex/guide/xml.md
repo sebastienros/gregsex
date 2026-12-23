@@ -5,7 +5,8 @@ description: XSD 1.1 Appendix G whole-value validation and W3C XPath/XQuery F&O 
 
 GregsEx provides two distinct W3C XML regular expression profiles, both validating subjects strictly against **XML 1.0
 Fifth Edition** character rules and strict UTF-16 / UTF-8 encoding (lone surrogates and illegal XML characters are
-rejected rather than repaired). Both support `UnicodeVersion.Unicode16_0` (default) and `UnicodeVersion.Unicode17_0`.
+rejected rather than repaired). Both support `UnicodeVersion.Unicode16_0` (default), `UnicodeVersion.Unicode17_0`
+and `UnicodeVersion.Unicode18_0`.
 
 ## XML Schema 1.1 (`XsdProfile`)
 

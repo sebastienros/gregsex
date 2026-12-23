@@ -23,7 +23,7 @@
     "unicode_fold": 1484
   },
   "data_id": "Unicode-16.0.0+Emoji-16.0",
-  "generator_sha256": "ed400407a4c859ac90e8d9279df6b8fc376a455e5eabce81301cc223190edad3",
+  "generator_sha256": "9183793fb2a2201ad3845d737dba2b389c20daf3451a11efbb6aba96b8dfba42",
   "input_manifest_sha256": "36369f26ed6a9d45fe8270d3bc74e7f0e1fad44de0c434f6639d85a8193f45e7",
   "outputs": {
     "src/GregsEx/Flavors/EcmaScript/Unicode/GeneratedUnicodeTables.cs": {

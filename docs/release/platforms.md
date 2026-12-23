@@ -4,7 +4,7 @@
 
 - `lib/net10.0/`, `lib/net8.0/` and `lib/netstandard2.0/` (`GregsEx.dll` and `GregsEx.xml`): the single runtime assembly and XML API documentation for all six supported regex profiles (`RegularCore`, `ECMAScript`, `XSD`, `XPath`, `POSIX`, `PCRE2`).
 - `analyzers/dotnet/cs/GregsEx.Generator.dll`: the Roslyn incremental source generator implementing `[GeneratedPattern]`, and `GregsEx.SourceGeneration.KernelSource`, the kernel-emission entry point for third-party generators.
-- `licenses/`: third-party notices (`THIRD-PARTY-NOTICES.txt`) and data/specification notices for Unicode 16.0.0/17.0.0, XML, PCRE2 and Oniguruma.
+- `licenses/`: third-party notices (`THIRD-PARTY-NOTICES.txt`) and data/specification notices for Unicode 16.0.0/17.0.0/18.0.0, XML, PCRE2 and Oniguruma.
 
 There are no build assets or feature switches: GregsEx generates no code at run time, so every deployment model runs
 the same tiers.
@@ -23,8 +23,8 @@ Matching results are identical on every asset. NativeAOT and trimming qualificat
 assets (`IsAotCompatible`).
 
 ECMAScript, XSD and XPath profiles select `UnicodeVersion.Unicode16_0` (the
-unchanged default) or `UnicodeVersion.Unicode17_0`. Both datasets are embedded
-and AOT-safe; no runtime downloads or host Unicode tables are used.
+unchanged default), `UnicodeVersion.Unicode17_0` or `UnicodeVersion.Unicode18_0`.
+All three datasets are embedded and AOT-safe; no runtime downloads or host Unicode tables are used.
 `GeneratedPattern` accepts a matching `UnicodeVersion` named property.
 PCRE2 10.46 remains tied to its own Unicode 16.0 compatibility dataset.
 
