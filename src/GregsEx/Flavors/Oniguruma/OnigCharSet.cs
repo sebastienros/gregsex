@@ -26,6 +26,8 @@ internal sealed class OnigCharSet
     // units that end a run when the set holds every unit above ASCII (a negated ASCII class): see RunLength.
     private SearchValues<char>? _units;
     private SearchValues<char>? _stops;
+    // The set with the case variants of its members, once OnigUnicode.CaseClose computed it.
+    internal OnigCharSet? CaseClosed;
     // Published after _units and _stops (volatile), so a reader that sees it set also sees them.
     private volatile int _unitsState;
 
@@ -298,33 +300,39 @@ internal sealed class OnigCharSet
 
     internal sealed class Builder
     {
+        // The ranges added in order of their first code point, and the others. What a class adds is mostly sets, which are
+        // sorted: only the few ranges out of order are sorted, and merged with the rest.
         private readonly List<(int First, int Last)> _ranges = [];
+        private readonly List<(int First, int Last)> _unordered = [];
 
         internal bool IsEmpty => _ranges.Count == 0;
 
         internal void Add(int first, int last)
         {
-            if (first <= last)
+            if (first > last)
+            {
+                return;
+            }
+
+            if (_ranges.Count == 0 || first >= _ranges[^1].First)
             {
                 _ranges.Add((first, last));
             }
-        }
-
-        internal void Add(int cp) => _ranges.Add((cp, cp));
-
-        internal void Add(OnigCharSet set)
-        {
-            for (var i = 0; i < set.Ranges.Length; i += 2)
+            else
             {
-                _ranges.Add((set.Ranges[i], set.Ranges[i + 1]));
+                _unordered.Add((first, last));
             }
         }
+
+        internal void Add(int cp) => Add(cp, cp);
+
+        internal void Add(OnigCharSet set) => Add(set.Ranges);
 
         internal void Add(ReadOnlySpan<int> pairs)
         {
             for (var i = 0; i < pairs.Length; i += 2)
             {
-                _ranges.Add((pairs[i], pairs[i + 1]));
+                Add(pairs[i], pairs[i + 1]);
             }
         }
 
@@ -335,12 +343,13 @@ internal sealed class OnigCharSet
                 return Empty;
             }
 
-            _ranges.Sort(static (x, y) => x.First.CompareTo(y.First));
-            var merged = new List<int>(_ranges.Count * 2);
-            var (first, last) = _ranges[0];
-            for (var i = 1; i < _ranges.Count; i++)
+            _unordered.Sort(static (x, y) => x.First.CompareTo(y.First));
+            var merged = new List<int>((_ranges.Count + _unordered.Count) * 2);
+            int a = 0, b = 0;
+            var (first, last) = Next();
+            while (a < _ranges.Count || b < _unordered.Count)
             {
-                var (f, l) = _ranges[i];
+                var (f, l) = Next();
                 if (f <= last + 1)
                 {
                     last = Math.Max(last, l);
@@ -355,6 +364,9 @@ internal sealed class OnigCharSet
             merged.Add(first);
             merged.Add(last);
             return Intern(merged.ToArray());
+
+            (int First, int Last) Next() =>
+                b == _unordered.Count || (a < _ranges.Count && _ranges[a].First <= _unordered[b].First) ? _ranges[a++] : _unordered[b++];
         }
     }
 

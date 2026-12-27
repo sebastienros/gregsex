@@ -247,8 +247,14 @@ internal static class OnigUnicode
 
     // Adds the case variants of every member: Oniguruma folds a class under ignore-case before negating it. Code points
     // that fold to the same several code points are variants too (ß and ẞ both fold to ss, ᾀ and ᾈ to ἀι).
+    // Sets are shared, and this looks at every class of variants: each set is closed once.
     internal static OnigCharSet CaseClose(OnigCharSet set)
     {
+        if (Volatile.Read(ref set.CaseClosed) is { } closed)
+        {
+            return closed;
+        }
+
         var classes = s_classes ?? BuildClasses();
         var builder = new OnigCharSet.Builder();
         builder.Add(set);
@@ -261,7 +267,9 @@ internal static class OnigUnicode
         {
             added |= AddVariants(set, members, builder);
         }
-        return added ? builder.Build() : set;
+        closed = added ? builder.Build() : set;
+        Volatile.Write(ref set.CaseClosed, closed);
+        return closed;
     }
 
     // Adds all of members when set has some but not all of them.
