@@ -43,10 +43,7 @@
         <span class="brand__name">Gregs<span class="brand__ex">Ex</span></span>
       </a>
       <nav class="top-nav" aria-label="Sections">
-        {%- for section in nav %}
-        <a href="{{ section.href }}"{% if section.open %} aria-current="true"{% endif %}>{{ section.label }}</a>
-        {%- endfor %}
-        <a href="{{ base }}playground/">Playground</a>
+        {% include "nav-links.html" %}
       </nav>
       <div class="header-tools">
         <button class="search-button" type="button" data-search-open aria-label="Search the documentation">
@@ -64,6 +61,14 @@
       </div>
     </div>
   </header>
+  {%- unless content contains 'id="sidebar"' %}
+  <aside class="sidebar sidebar--mobile" id="sidebar" aria-label="Navigation">
+    <nav class="sidebar__sections" aria-label="Sections">
+      <p class="sidebar__section">Sections</p>
+      {% include "nav-links.html" %}
+    </nav>
+  </aside>
+  {%- endunless %}
   {{ content | raw }}
   <dialog class="search-dialog" data-search-dialog aria-label="Search">
     <div class="search-dialog__panel">

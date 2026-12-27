@@ -18,15 +18,21 @@ document.querySelector("[data-theme-toggle]")?.addEventListener("click", () => {
 // Mobile navigation
 
 const menu = document.querySelector("[data-menu]");
+const sidebar = document.getElementById("sidebar");
+function setNavOpen(open) {
+  document.body.classList.toggle("nav-open", open);
+  menu?.setAttribute("aria-expanded", String(open));
+}
 menu?.addEventListener("click", () => {
-  const open = document.body.classList.toggle("nav-open");
-  menu.setAttribute("aria-expanded", String(open));
+  setNavOpen(!document.body.classList.contains("nav-open"));
 });
 document.addEventListener("click", (event) => {
   if (document.body.classList.contains("nav-open") && !event.target.closest(".sidebar, [data-menu]")) {
-    document.body.classList.remove("nav-open");
-    menu?.setAttribute("aria-expanded", "false");
+    setNavOpen(false);
   }
+});
+sidebar?.addEventListener("click", (event) => {
+  if (event.target.closest("a")) setNavOpen(false);
 });
 document.querySelector(".sidebar [aria-current='page']")?.scrollIntoView({ block: "center" });
 

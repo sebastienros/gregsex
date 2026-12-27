@@ -1,0 +1,4 @@
+{%- for section in nav %}
+<a href="{{ section.href }}"{% if section.open %} aria-current="true"{% endif %}>{{ section.label }}</a>
+{%- endfor %}
+<a href="{{ meta.base }}playground/">Playground</a>

@@ -10,6 +10,10 @@ layout: base.html
 {%- assign source = clean_url | remove_first: "/" | remove_last: "/" | append: ".md" -%}
 <div class="doc-shell">
   <aside class="sidebar" id="sidebar" aria-label="{{ section.label | default: 'Documentation' }}">
+    <nav class="sidebar__sections" aria-label="Sections">
+      <p class="sidebar__section">Sections</p>
+      {% include "nav-links.html" %}
+    </nav>
     <nav class="sidebar__nav">
       <p class="sidebar__section">{{ section.label | default: "Documentation" }}</p>
       {%- for group in section.items %}
