@@ -46,6 +46,14 @@ public sealed class PositionMatcherDifferentialTests
         ("([а-я]1|[а-я]e)", ""),
         ("([а-я]?)([а-я])e?", "i"),
         ("[^a-z]+[^a-z]d", ""),
+        // A repeat inside a repeat, anchored: the automaton is asked for a match before the groups are looked for.
+        ("^(?:([a-z]+) ?)+$", ""),
+        ("^(?:([a-z]+) ?)+$", "m"),
+        ("^((?:a|ab)+)(c|bcd)", ""),
+        ("^(?:(a+)|(a)b)+$", ""),
+        ("(?:(a+)b?)+c", "i"),
+        ("^(?:(.)|(..))+:", ""),
+        ("^(?:(a*)b?)+$", ""),
     ];
 
     public static TheoryData<string, string> Patterns()
@@ -125,6 +133,22 @@ public sealed class PositionMatcherDifferentialTests
         }
 
         Assert.True(executor.UsesPositionMatcher);
+    }
+
+    // The backtracking engine tries every way to divide the run before it fails; the automaton needs one pass to say no.
+    [Theory]
+    [InlineData("^(?:([a-z]+) ?)+$")]
+    [InlineData("^(?:([a-z]+)[ ,]*)*$")]
+    [InlineData("^((?:a|aa)+)$")]
+    public void AFailingNestedRepeatIsNotDividedEveryWay(string pattern)
+    {
+        var executor = Compile(pattern, "");
+        var capacity = executor.GetRequiredCapacity(SearchOperation.Captures, 4096);
+        var workspace = new WorkspaceBuffers(new int[capacity.StateSlots], new int[capacity.CaptureSlots], new int[capacity.ScratchSlots]);
+        var state = new RunState(workspace, 100_000, default, null);
+        var status = executor.SearchPrevalidated(new string('a', 200) + "!", 0, false, SearchOperation.Captures, 4096, ref state,
+            new RegexCapture[executor.Program.GroupCount], out _, hostSized: true);
+        Assert.Equal(RegexSearchStatus.NoMatch, status);
     }
 
     [Fact]
