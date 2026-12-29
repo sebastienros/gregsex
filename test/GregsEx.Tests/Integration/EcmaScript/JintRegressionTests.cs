@@ -524,4 +524,55 @@ public sealed class JintRegressionTests
     {
         Assert.Equal(RegexSearchStatus.NoMatch, Exec(pattern, flags, input, out _));
     }
+
+    // The groups of the first match, as "index:length" and "-" for one that took no part; "" for no match. The answers
+    // are Node's, for each of the comma-separated flags.
+    private static void AssertGroups(string pattern, string flags, string input, string expected)
+    {
+        foreach (var each in flags.Split(','))
+        {
+            var options = EcmaScriptFlags.None;
+            foreach (var flag in each)
+            {
+                options |= flag switch
+                {
+                    'i' => EcmaScriptFlags.IgnoreCase,
+                    'm' => EcmaScriptFlags.Multiline,
+                    'u' => EcmaScriptFlags.Unicode,
+                    'v' => EcmaScriptFlags.UnicodeSets,
+                    _ => throw new ArgumentOutOfRangeException(nameof(flags)),
+                };
+            }
+
+            Assert.True(EcmaScriptMatcher.TryParse(pattern, new EcmaScriptProfile(options), out var matcher, out var diagnostic), diagnostic.ToString());
+            using (matcher)
+            {
+                var groups = new RegexCapture[16];
+                var found = matcher!.Exec(input, groups, out _) == RegexSearchStatus.Match;
+                Assert.Equal(expected, found ? string.Join(' ', groups.Take(expected.Split(' ').Length).Select(g => g.Participated ? $"{g.Index}:{g.Length}" : "-")) : "");
+            }
+        }
+    }
+
+    // A search for a literal behind one more character tests that character at each hit, and goes on at the next place
+    // that has a right one. The last rows have a start that this cannot test, or a second alternative.
+    [Theory]
+    [InlineData("[;}]  (?=c)", ",i", "a;  b  }  c;  c;c", "7:3")]
+    [InlineData("([;}])(  )(?=c)", ",i", "  ;  c  }  c", "2:3 2:1 3:2")]
+    [InlineData("[ab]xy(?=c)", ",i", "xyxyaxyxybxyc", "9:3")]
+    [InlineData("[ab]xy(?=c)", ",i", "xyxyxyxy", "")]
+    [InlineData("\\w{2}tion(?!s)", ",i", "-tion otion option options action", "12:6")]
+    [InlineData(".--(?=x)", ",i", "--x\n--xa--x", "7:3")]
+    [InlineData("[^-]--(?=x)", ",i", "---xa--x--x", "4:3")]
+    [InlineData("[Ѐ-࿿]--(?=x)", ",i", "a--xж--xж--y", "4:3")]
+    [InlineData("(?!b)[ab]--(?=x)", ",i", "b--xa--x", "4:3")]
+    [InlineData("\\b[ab]--(?=x)", ",i", "ba--x a--x", "6:3")]
+    [InlineData("k--(?=x)", "i", "x--k--yK--X--xk--x", "7:3")]
+    [InlineData("(k)--(?=x)", "i", "--x--x--x", "")]
+    [InlineData("ж--(?=x)", "i", "ж--yЖ--x", "4:3")]
+    [InlineData("(?:k)[;]--(?=x)", "i", "k;--K;--x", "4:4")]
+    [InlineData("[ab]xy(?=c)|q", ",i", "xyaxyc", "2:3")]
+    [InlineData("[;\\}]  (?=c)", "u,v,iu,iv", "a;  b  }  c", "7:3")]
+    public void ASearchTestsTheCharacterBeforeALiteral(string pattern, string flags, string input, string expected) =>
+        AssertGroups(pattern, flags, input, expected);
 }
