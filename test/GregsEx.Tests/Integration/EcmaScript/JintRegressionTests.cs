@@ -575,4 +575,68 @@ public sealed class JintRegressionTests
     [InlineData("[;\\}]  (?=c)", "u,v,iu,iv", "a;  b  }  c", "7:3")]
     public void ASearchTestsTheCharacterBeforeALiteral(string pattern, string flags, string input, string expected) =>
         AssertGroups(pattern, flags, input, expected);
+
+    // A run of 32 characters gets a faster reader, and is given back by the units that can follow it. Under iu and iv
+    // that has to know every character that folds to a member. The subject is a digit, forty times the unit, and the
+    // tail, in which a lone surrogate is escaped: an attribute cannot hold one.
+    [Theory]
+    [InlineData("[а-я]+ё!", "i,iu,iv", "п", "ё!", "1:42")]
+    [InlineData("[а-я]+ё!", "i,iu,iv", "П", "xё!", "")]
+    [InlineData("([а-яё]+)Ё!", "i,iu,iv", "ё", "!", "1:41 1:39")]
+    [InlineData(",?я+ё?!", "i,iu,iv", "Яя", "Ё!", "1:82")]
+    [InlineData("[а-я]+(?=ё)", "i,iu,iv", "п", "Ёx", "1:40")]
+    [InlineData("(я+)(я{3})$", "i,iu,iv", "яЯ", "", "1:80 1:77 78:3")]
+    [InlineData("я{2,35}я!", "i,iu,iv", "я", "!", "5:37")]
+    [InlineData("я{40}", "i,iu,iv", "я", "яя", "1:40")]
+    [InlineData("(?:[а-я]+[!?])+x", "i,iu,iv", "п", "!П?x", "1:44")]
+    [InlineData("[а-я]+[]|ё", "i,iu,iv", "п", "ё", "41:1")]
+    [InlineData("я+ё", ",u,v", "я", "яё", "1:42")]
+    [InlineData("([а-я]+)(ё|я!)", ",u,v", "я", "!", "1:41 1:39 40:2")]
+    [InlineData("[α-ω]+Σ1", "i,iu,iv", "σ", "ς1", "1:42")]
+    [InlineData("σ+x", "i,iu,iv", "Σσς", "x", "1:121")]
+    [InlineData("(ς+)Σ$", "i,iu,iv", "σς", "", "1:80 1:79")]
+    [InlineData("k+!", "iu,iv", "kK\u212A", "!", "1:121")]
+    [InlineData("k+!", "i", "kK\u212A", "k!", "121:2")]
+    [InlineData("[a-z]+k!", "iu,iv", "p", "\u212A!", "1:42")]
+    [InlineData("[a-z]+k!", "i", "p", "\u212A!", "")]
+    [InlineData("[a-z]+!", "iu,iv", "k\u212Aſ", "!", "1:121")]
+    [InlineData("s+t", "iu,iv", "sSſ", "t", "1:121")]
+    [InlineData("s+t", "i", "sSſ", "st", "121:2")]
+    [InlineData("[a-r]+s!", "iu,iv", "p", "ſ!", "1:42")]
+    [InlineData("[\\u017f]+t", "iu,iv", "s", "t", "1:41")]
+    [InlineData("ß+!", "iu,iv", "ßẞ", "!", "1:81")]
+    [InlineData("ß+!", "i", "ßẞ", "ß!", "81:2")]
+    [InlineData("[а-я]+ẞ!", "iu,iv", "п", "ß!", "1:42")]
+    [InlineData("i+!", "i,iu,iv", "iİ", "iı!", "")]
+    [InlineData("[^i]+!", "i,iu,iv", "İı", "I!", "")]
+    [InlineData("[а-я]+ı!", "i,iu,iv", "п", "i!", "")]
+    [InlineData("\\u{42f}+\\u{1f600}", "iu,iv", "я", "x😀", "")]
+    [InlineData("\\u{42f}+\\u{1f600}", "iu,iv", "я", "😀", "1:42")]
+    [InlineData("[𐐀-𐐧]+!", "iu,iv", "𐐨𐐀", "!", "1:161")]
+    [InlineData("([𐐀-𐐧]+)𐐨!", "iu,iv", "𐐀", "!", "1:81 1:78")]
+    [InlineData("𐐀+𐐨", "iu,iv", "𐐨", "x", "1:80")]
+    [InlineData("[^x]+😀!", "iu,iv", "a😀", "!", "0:122")]
+    [InlineData("[^\\d\\u{1f601}]{2,}ÿ", "iu,iv", "яa", "Ÿ", "1:81")]
+    [InlineData("([^x]+)\\ude00", "u,v,iu,iv", "я", "😀", "")]
+    [InlineData("([^x]+)\\ud83d$", "u,v,iu,iv", "я", "\\ud83d", "0:42 0:41")]
+    [InlineData("([^x]+)\\ude00", "i", "я", "😀", "0:43 0:42")]
+    [InlineData("[^\\ud83d]+😀", "iu,iv", "я", "\\ud83d😀", "")]
+    [InlineData("[^\\w\\ud800\\udc00]*ς\\ud800\\udc00", "i", "ж", "Σ𐀀", "1:43")]
+    [InlineData("(\\p{L}+)\\u{2028}", "u,v,iu,iv", "二", "\u2028", "1:41 1:40")]
+    [InlineData("(\\p{L}+)\\u{2028}", "u,v,iu,iv", "二", "1\u2028", "")]
+    [InlineData("\\P{Lu}+Я", "iu,iv", "1", "я", "0:42")]
+    [InlineData("[\\W]+k", "iu,iv", "-", "\u212A", "1:41")]
+    public void ALongRunMatchesWhatAShortOneDoes(string pattern, string flags, string unit, string tail, string expected) =>
+        AssertGroups(pattern, flags, "1" + string.Concat(Enumerable.Repeat(unit, 40)) + System.Text.RegularExpressions.Regex.Unescape(tail), expected);
+
+    // One pattern keeps the bitmaps of at most sixteen classes, so the last two of these are read without one.
+    [Fact]
+    public void APatternWithManyLongRunsReadsEveryClass()
+    {
+        var letters = Enumerable.Range(0x430, 18).Select(c => (char)c).ToArray();
+        var pattern = string.Join('-', letters.Select(c => $"[{c}ё]+")) + "!";
+        var input = string.Join('-', letters.Select(c => new string(char.ToUpperInvariant(c), 40)));
+        AssertGroups(pattern, "iu,iv", input + "!", $"0:{input.Length + 1}");
+        AssertGroups(pattern, "iu,iv", input + "?", "");
+    }
 }
