@@ -13,7 +13,7 @@ namespace GregsEx.Tests.Execution.Backtracking;
 // range alone, and must answer exactly as the VM does.
 public sealed class PositionMatcherDifferentialTests
 {
-    private const string Alphabet = "abcdxyAB:,[ \n\"-.@1e";
+    private const string Alphabet = "abcdxyAB:,[ \n\"-.@1eжя";
 
     private static readonly (string Pattern, string Flags)[] Cases =
     [
@@ -40,6 +40,12 @@ public sealed class PositionMatcherDifferentialTests
         ("\\w+\\b", ""),
         ("^.*b$", "m"),
         ("([ab]*)(a|ab)\\1", "i"),
+        // Atoms with the same non-ASCII class, one after the other and as the starts of two branches: they share a bitmap.
+        ("[а-я]+[а-я]1", ""),
+        ("([а-я]+)([а-я])$", ""),
+        ("([а-я]1|[а-я]e)", ""),
+        ("([а-я]?)([а-я])e?", "i"),
+        ("[^a-z]+[^a-z]d", ""),
     ];
 
     public static TheoryData<string, string> Patterns()
@@ -63,7 +69,7 @@ public sealed class PositionMatcherDifferentialTests
         var captures = new int[capacity.CaptureSlots];
         var scratch = new int[capacity.ScratchSlots];
         var random = new Random(pattern.Length * 31 + flags.Length);
-        var inputs = new List<string> { "", "a", "abc", "aac", "\"ab\", true, -1.5e3,null", "x@y.com", "a:[ [b,\n [c", "ab\nba\n", "foo bar barr" };
+        var inputs = new List<string> { "", "a", "abc", "aac", "\"ab\", true, -1.5e3,null", "x@y.com", "a:[ [b,\n [c", "ab\nba\n", "foo bar barr", "жяж1", "яeж1" };
         for (var i = 0; i < 60; i++)
         {
             var chars = new char[random.Next(0, 12)];

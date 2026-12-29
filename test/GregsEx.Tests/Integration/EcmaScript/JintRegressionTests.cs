@@ -45,6 +45,83 @@ public sealed class JintRegressionTests
         Assert.Equal(RegexSearchStatus.NoMatch, Exec("b{9007199254740991}", EcmaScriptFlags.Unicode, "", out _));
     }
 
+    // A search that leaves a run shorter than the minimum goes on past the whole pair that ended it, not at its trail half.
+    [Theory]
+    [InlineData("[^\U0001F600]{2}", "a\U0001F600b", -1, 0)]
+    [InlineData("\\P{L}{2}", "1\U0001D49C23", 3, 2)]
+    [InlineData("[^\U0001F600]{2,}", "a\U0001F600b1-", 3, 3)]
+    [InlineData("[^\U0001F600]{3}", "ab\U0001F600cde", 4, 3)]
+    [InlineData("([^\U0001F600]{2,})", "1\U0001F600\U0001F6012\U0001F60034", 3, 3)]
+    [InlineData("[\U0001F600-\U0001F602]{2}", "a\U0001F600b\U0001F600\U0001F601c", 4, 4)]
+    [InlineData("[\U0001F600-\U0001F602]{3}", "\U0001F600\U0001F601a\U0001F600\U0001F601", -1, 0)]
+    public void ASearchPastAShortRunSkipsAWholePair(string pattern, string input, int index, int length)
+    {
+        foreach (var flags in new[] { EcmaScriptFlags.Unicode, EcmaScriptFlags.UnicodeSets })
+        {
+            Assert.Equal(index < 0 ? RegexSearchStatus.NoMatch : RegexSearchStatus.Match, Exec(pattern, flags, input, out var range));
+            Assert.Equal(index < 0 ? default : new RegexMatchRange(index, length), range);
+        }
+    }
+
+    // A leading alternation of literals before a literal: the sticky and ^ scans took the first branch that fits, wrong
+    // when it is a prefix of a later one, and the search took the first that ends at the literal, wrong when it is a suffix.
+    [Theory]
+    [InlineData("^(http|https)://", "https://a.b", 0, 8, 5)]
+    [InlineData("(http|https)://", "see https://a.b", 4, 8, 5)]
+    [InlineData("(a|ab)xy", "abxy", 0, 4, 2)]
+    [InlineData("(a|abab)xy", "zababxy", 1, 6, 4)]
+    [InlineData("^(a|ab)-[0-9]+$", "ab-12", 0, 5, 2)]
+    [InlineData("(is|this)_a", "this_a", 0, 6, 4)]
+    [InlineData("(b|ab|cab)xy", "zcabxy", 1, 5, 3)]
+    [InlineData("(cat|concat)enate", "concatenate cat", 0, 11, 6)]
+    [InlineData("(b|ab)x[yz]+", "abxabxyz", 3, 5, 2)]
+    [InlineData("(a|ba|bab|a)x", "babax", 2, 3, 2)]
+    [InlineData("(1|21)-", "21-", 0, 3, 2)]
+    [InlineData("(文|中文)字", "中文字", 0, 3, 2)]
+    [InlineData("(ab|cd)xy", "abcdxy", 2, 4, 2)]
+    public void AlternativesThatOverlapAreAllTried(string pattern, string input, int index, int length, int groupLength)
+    {
+        foreach (var flags in new[] { EcmaScriptFlags.None, EcmaScriptFlags.Unicode, EcmaScriptFlags.UnicodeSets, EcmaScriptFlags.IgnoreCase })
+        {
+            foreach (var sticky in new[] { false, true })
+            {
+                Assert.True(EcmaScriptMatcher.TryParse(pattern, new EcmaScriptProfile(flags | (sticky ? EcmaScriptFlags.Sticky : EcmaScriptFlags.None)),
+                    out var matcher, out var diagnostic), diagnostic.ToString());
+                using (matcher)
+                {
+                    matcher!.LastIndex = sticky ? index : 0;
+                    var groups = new RegexCapture[2];
+                    Assert.Equal(RegexSearchStatus.Match, matcher.Exec(input, groups, out var range));
+                    Assert.Equal(new RegexMatchRange(index, length), range);
+                    Assert.Equal(new RegexCapture(true, index, groupLength), groups[1]);
+                }
+            }
+        }
+    }
+
+    // A search that begins inside the longest branch has the shorter one as its match.
+    [Theory]
+    [InlineData("(is|this)_a", 1, 2)]
+    [InlineData("(is|this)_a", 2, 2)]
+    [InlineData("(is|this)_a", 3, -1)]
+    [InlineData("(this|is)_a", 1, 2)]
+    [InlineData("(this|is)_a", 2, 2)]
+    [InlineData("(this|is)_a", 3, -1)]
+    public void AnAlternativeMayNotBeginBeforeLastIndex(string pattern, int lastIndex, int index)
+    {
+        foreach (var flags in new[] { EcmaScriptFlags.Global, EcmaScriptFlags.Sticky })
+        {
+            Assert.True(EcmaScriptMatcher.TryParse(pattern, new EcmaScriptProfile(flags), out var matcher, out var diagnostic), diagnostic.ToString());
+            using (matcher)
+            {
+                matcher!.LastIndex = lastIndex;
+                var matches = index >= 0 && (flags == EcmaScriptFlags.Global || index == lastIndex);
+                Assert.Equal(matches ? RegexSearchStatus.Match : RegexSearchStatus.NoMatch, matcher.Exec("this_a", new RegexCapture[2], out var range));
+                Assert.Equal(matches ? new RegexMatchRange(index, 4) : default, range);
+            }
+        }
+    }
+
     [Theory]
     [InlineData("a.*a", "xabcabcx", 1, 4)]
     [InlineData("^(\\w*)(\\w)$", "abc", 0, 3)]
