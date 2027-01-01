@@ -424,7 +424,7 @@ internal sealed class EcmaFastSet
 #endif
     }
 
-    private static void SetBitRange(ulong[] bits, int first, int last)
+    internal static void SetBitRange(ulong[] bits, int first, int last)
     {
         var startWord = first >> 6;
         var endWord = last >> 6;
@@ -827,6 +827,8 @@ internal sealed class EcmaAccelerator
     internal readonly int CandidateLiteralOffset;
     internal readonly EcmaFastSet? FirstSet;
     internal readonly bool StartAnchoredNonMultiline;
+    // A repeat holds another repeat, an alternation or a group: backtracking can then try the same text in many ways.
+    internal readonly bool HasNestedRepeat;
     // A superset of the characters that can start a match whose first atom is case-insensitive, or that begins with
     // nullable atoms, which neither CandidateLiteral nor FirstSet covers: without it /ZZQ/i over 64 KiB started the VM
     // at every position.
@@ -1033,6 +1035,7 @@ internal sealed class EcmaAccelerator
 
         // General VM prefilters
         var root = program.Root;
+        HasNestedRepeat = hasAmbiguousRepeat[root];
         if (nodes[root].Kind == EcmaNodeKind.Sequence)
         {
             var right = nodes[nodes[root].Y];
@@ -1075,6 +1078,11 @@ internal sealed class EcmaAccelerator
             {
                 FirstUnits = EcmaUnitFilters.BuildFirst(program, nodes, root, caseTables, FastSets, out FirstUnitsExcept, out FirstUnitsTryStart);
             }
+        }
+        else if (CandidateLiteralOffset > 0 && FirstSet is null)
+        {
+            // What EcmaExecutor.AdvanceToFixedLiteral tests a start for when the first atom is no set (/k--(?=x)/i).
+            FirstChars = TryBuildFirstChars(nodes, root, caseTables);
         }
 
         _positionEligible = EcmaPositionMatcher.MayApply(program, nodes);
@@ -2152,31 +2160,12 @@ internal sealed class EcmaAccelerator
                     }
                     if (n.Kind == EcmaNodeKind.Alternative)
                     {
-                        var altList = new List<string>();
-                        if (!CollectAltBranches(nodes, itemId, altList) || altList.Count < 2)
+                        if (!TryBuildLiteralAltStep(nodes, itemId, capGroup, out var alternatives))
                         {
                             return false;
                         }
 
-                        int minB = int.MaxValue, maxB = 0;
-                        foreach (var b in altList)
-                        {
-                            if (!IsUnicodeSafeLiteral(b))
-                            {
-                                return false;
-                            }
-
-                            if (b.Length < minB)
-                            {
-                                minB = b.Length;
-                            }
-
-                            if (b.Length > maxB)
-                            {
-                                maxB = b.Length;
-                            }
-                        }
-                        parsed.Add(new(AtomicStepKind.LiteralAlt, null, altList.ToArray(), null, null, minB, maxB, capGroup));
+                        parsed.Add(alternatives);
                         continue;
                     }
                 }
@@ -2216,31 +2205,12 @@ internal sealed class EcmaAccelerator
                 }
                 else if (n.Kind == EcmaNodeKind.Alternative)
                 {
-                    var altList = new List<string>();
-                    if (!CollectAltBranches(nodes, itemId, altList) || altList.Count < 2)
+                    if (!TryBuildLiteralAltStep(nodes, itemId, capGroup, out var alternatives))
                     {
                         return false;
                     }
 
-                    int minB = int.MaxValue, maxB = 0;
-                    foreach (var b in altList)
-                    {
-                        if (!IsUnicodeSafeLiteral(b))
-                        {
-                            return false;
-                        }
-
-                        if (b.Length < minB)
-                        {
-                            minB = b.Length;
-                        }
-
-                        if (b.Length > maxB)
-                        {
-                            maxB = b.Length;
-                        }
-                    }
-                    parsed.Add(new(AtomicStepKind.LiteralAlt, null, altList.ToArray(), null, null, minB, maxB, capGroup));
+                    parsed.Add(alternatives);
                 }
                 else
                 {
@@ -2402,6 +2372,35 @@ internal sealed class EcmaAccelerator
         }
 
         steps = parsed.ToArray();
+        return true;
+    }
+
+    private bool TryBuildLiteralAltStep(ReadOnlySpan<EcmaNode> nodes, int id, int captureGroup, out AtomicStep step)
+    {
+        step = default;
+        var branches = new List<string>();
+        if (!CollectAltBranches(nodes, id, branches) || branches.Count < 2)
+        {
+            return false;
+        }
+
+        int min = int.MaxValue, max = 0;
+        foreach (var b in branches)
+        {
+            if (!IsUnicodeSafeLiteral(b))
+            {
+                return false;
+            }
+
+            min = Math.Min(min, b.Length);
+            max = Math.Max(max, b.Length);
+        }
+
+        // Longest first, as the scans take one branch and never return for another: a shorter branch that matches at the
+        // same place is a prefix of the longest (forwards, /(a|ab)xy/) or a suffix of it (backwards, /(b|ab)xy/). After
+        // the prefix stands a unit of the longest branch, which cannot begin the literal, and the suffix starts later.
+        branches.Sort(static (x, y) => y.Length.CompareTo(x.Length));
+        step = new(AtomicStepKind.LiteralAlt, null, branches.ToArray(), null, null, min, max, captureGroup);
         return true;
     }
 
@@ -2903,7 +2902,7 @@ internal sealed class EcmaAccelerator
         return System.Buffers.SearchValues.Create(array);
     }
 
-    private static Dictionary<int, List<int>> GetInverseFolds(EcmaCaseTables caseTables, bool unicodeAware)
+    internal static Dictionary<int, List<int>> GetInverseFolds(EcmaCaseTables caseTables, bool unicodeAware)
     {
         var slots = InverseFolds.GetValue(caseTables, static _ => new Dictionary<int, List<int>>?[2]);
         var slot = unicodeAware ? 1 : 0;
@@ -4321,7 +4320,10 @@ internal sealed class EcmaAccelerator
 
                 return CompleteSimpleMatch(pos, end, _repeatCaptureGroup, operation, groups, out match);
             }
-            pos += Math.Max(1, unitLen + 1);
+
+            // FindFirst steps over the character that ended the run, under u/v as a whole pair: no match begins at its
+            // trail half (/[^\u{1F600}]{2}/u).
+            pos += unitLen;
         }
 
         if (!TryChargeFast(ref state, startAt, input.Length, Math.Max(1, input.Length - startAt)))

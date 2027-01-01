@@ -45,6 +45,83 @@ public sealed class JintRegressionTests
         Assert.Equal(RegexSearchStatus.NoMatch, Exec("b{9007199254740991}", EcmaScriptFlags.Unicode, "", out _));
     }
 
+    // A search that leaves a run shorter than the minimum goes on past the whole pair that ended it, not at its trail half.
+    [Theory]
+    [InlineData("[^\U0001F600]{2}", "a\U0001F600b", -1, 0)]
+    [InlineData("\\P{L}{2}", "1\U0001D49C23", 3, 2)]
+    [InlineData("[^\U0001F600]{2,}", "a\U0001F600b1-", 3, 3)]
+    [InlineData("[^\U0001F600]{3}", "ab\U0001F600cde", 4, 3)]
+    [InlineData("([^\U0001F600]{2,})", "1\U0001F600\U0001F6012\U0001F60034", 3, 3)]
+    [InlineData("[\U0001F600-\U0001F602]{2}", "a\U0001F600b\U0001F600\U0001F601c", 4, 4)]
+    [InlineData("[\U0001F600-\U0001F602]{3}", "\U0001F600\U0001F601a\U0001F600\U0001F601", -1, 0)]
+    public void ASearchPastAShortRunSkipsAWholePair(string pattern, string input, int index, int length)
+    {
+        foreach (var flags in new[] { EcmaScriptFlags.Unicode, EcmaScriptFlags.UnicodeSets })
+        {
+            Assert.Equal(index < 0 ? RegexSearchStatus.NoMatch : RegexSearchStatus.Match, Exec(pattern, flags, input, out var range));
+            Assert.Equal(index < 0 ? default : new RegexMatchRange(index, length), range);
+        }
+    }
+
+    // A leading alternation of literals before a literal: the sticky and ^ scans took the first branch that fits, wrong
+    // when it is a prefix of a later one, and the search took the first that ends at the literal, wrong when it is a suffix.
+    [Theory]
+    [InlineData("^(http|https)://", "https://a.b", 0, 8, 5)]
+    [InlineData("(http|https)://", "see https://a.b", 4, 8, 5)]
+    [InlineData("(a|ab)xy", "abxy", 0, 4, 2)]
+    [InlineData("(a|abab)xy", "zababxy", 1, 6, 4)]
+    [InlineData("^(a|ab)-[0-9]+$", "ab-12", 0, 5, 2)]
+    [InlineData("(is|this)_a", "this_a", 0, 6, 4)]
+    [InlineData("(b|ab|cab)xy", "zcabxy", 1, 5, 3)]
+    [InlineData("(cat|concat)enate", "concatenate cat", 0, 11, 6)]
+    [InlineData("(b|ab)x[yz]+", "abxabxyz", 3, 5, 2)]
+    [InlineData("(a|ba|bab|a)x", "babax", 2, 3, 2)]
+    [InlineData("(1|21)-", "21-", 0, 3, 2)]
+    [InlineData("(文|中文)字", "中文字", 0, 3, 2)]
+    [InlineData("(ab|cd)xy", "abcdxy", 2, 4, 2)]
+    public void AlternativesThatOverlapAreAllTried(string pattern, string input, int index, int length, int groupLength)
+    {
+        foreach (var flags in new[] { EcmaScriptFlags.None, EcmaScriptFlags.Unicode, EcmaScriptFlags.UnicodeSets, EcmaScriptFlags.IgnoreCase })
+        {
+            foreach (var sticky in new[] { false, true })
+            {
+                Assert.True(EcmaScriptMatcher.TryParse(pattern, new EcmaScriptProfile(flags | (sticky ? EcmaScriptFlags.Sticky : EcmaScriptFlags.None)),
+                    out var matcher, out var diagnostic), diagnostic.ToString());
+                using (matcher)
+                {
+                    matcher!.LastIndex = sticky ? index : 0;
+                    var groups = new RegexCapture[2];
+                    Assert.Equal(RegexSearchStatus.Match, matcher.Exec(input, groups, out var range));
+                    Assert.Equal(new RegexMatchRange(index, length), range);
+                    Assert.Equal(new RegexCapture(true, index, groupLength), groups[1]);
+                }
+            }
+        }
+    }
+
+    // A search that begins inside the longest branch has the shorter one as its match.
+    [Theory]
+    [InlineData("(is|this)_a", 1, 2)]
+    [InlineData("(is|this)_a", 2, 2)]
+    [InlineData("(is|this)_a", 3, -1)]
+    [InlineData("(this|is)_a", 1, 2)]
+    [InlineData("(this|is)_a", 2, 2)]
+    [InlineData("(this|is)_a", 3, -1)]
+    public void AnAlternativeMayNotBeginBeforeLastIndex(string pattern, int lastIndex, int index)
+    {
+        foreach (var flags in new[] { EcmaScriptFlags.Global, EcmaScriptFlags.Sticky })
+        {
+            Assert.True(EcmaScriptMatcher.TryParse(pattern, new EcmaScriptProfile(flags), out var matcher, out var diagnostic), diagnostic.ToString());
+            using (matcher)
+            {
+                matcher!.LastIndex = lastIndex;
+                var matches = index >= 0 && (flags == EcmaScriptFlags.Global || index == lastIndex);
+                Assert.Equal(matches ? RegexSearchStatus.Match : RegexSearchStatus.NoMatch, matcher.Exec("this_a", new RegexCapture[2], out var range));
+                Assert.Equal(matches ? new RegexMatchRange(index, 4) : default, range);
+            }
+        }
+    }
+
     [Theory]
     [InlineData("a.*a", "xabcabcx", 1, 4)]
     [InlineData("^(\\w*)(\\w)$", "abc", 0, 3)]
@@ -446,5 +523,120 @@ public sealed class JintRegressionTests
     public void GatedShapesFailAsBefore(string pattern, EcmaScriptFlags flags, string input)
     {
         Assert.Equal(RegexSearchStatus.NoMatch, Exec(pattern, flags, input, out _));
+    }
+
+    // The groups of the first match, as "index:length" and "-" for one that took no part; "" for no match. The answers
+    // are Node's, for each of the comma-separated flags.
+    private static void AssertGroups(string pattern, string flags, string input, string expected)
+    {
+        foreach (var each in flags.Split(','))
+        {
+            var options = EcmaScriptFlags.None;
+            foreach (var flag in each)
+            {
+                options |= flag switch
+                {
+                    'i' => EcmaScriptFlags.IgnoreCase,
+                    'm' => EcmaScriptFlags.Multiline,
+                    'u' => EcmaScriptFlags.Unicode,
+                    'v' => EcmaScriptFlags.UnicodeSets,
+                    _ => throw new ArgumentOutOfRangeException(nameof(flags)),
+                };
+            }
+
+            Assert.True(EcmaScriptMatcher.TryParse(pattern, new EcmaScriptProfile(options), out var matcher, out var diagnostic), diagnostic.ToString());
+            using (matcher)
+            {
+                var groups = new RegexCapture[16];
+                var found = matcher!.Exec(input, groups, out _) == RegexSearchStatus.Match;
+                Assert.Equal(expected, found ? string.Join(' ', groups.Take(expected.Split(' ').Length).Select(g => g.Participated ? $"{g.Index}:{g.Length}" : "-")) : "");
+            }
+        }
+    }
+
+    // A search for a literal behind one more character tests that character at each hit, and goes on at the next place
+    // that has a right one. The last rows have a start that this cannot test, or a second alternative.
+    [Theory]
+    [InlineData("[;}]  (?=c)", ",i", "a;  b  }  c;  c;c", "7:3")]
+    [InlineData("([;}])(  )(?=c)", ",i", "  ;  c  }  c", "2:3 2:1 3:2")]
+    [InlineData("[ab]xy(?=c)", ",i", "xyxyaxyxybxyc", "9:3")]
+    [InlineData("[ab]xy(?=c)", ",i", "xyxyxyxy", "")]
+    [InlineData("\\w{2}tion(?!s)", ",i", "-tion otion option options action", "12:6")]
+    [InlineData(".--(?=x)", ",i", "--x\n--xa--x", "7:3")]
+    [InlineData("[^-]--(?=x)", ",i", "---xa--x--x", "4:3")]
+    [InlineData("[Ѐ-࿿]--(?=x)", ",i", "a--xж--xж--y", "4:3")]
+    [InlineData("(?!b)[ab]--(?=x)", ",i", "b--xa--x", "4:3")]
+    [InlineData("\\b[ab]--(?=x)", ",i", "ba--x a--x", "6:3")]
+    [InlineData("k--(?=x)", "i", "x--k--yK--X--xk--x", "7:3")]
+    [InlineData("(k)--(?=x)", "i", "--x--x--x", "")]
+    [InlineData("ж--(?=x)", "i", "ж--yЖ--x", "4:3")]
+    [InlineData("(?:k)[;]--(?=x)", "i", "k;--K;--x", "4:4")]
+    [InlineData("[ab]xy(?=c)|q", ",i", "xyaxyc", "2:3")]
+    [InlineData("[;\\}]  (?=c)", "u,v,iu,iv", "a;  b  }  c", "7:3")]
+    public void ASearchTestsTheCharacterBeforeALiteral(string pattern, string flags, string input, string expected) =>
+        AssertGroups(pattern, flags, input, expected);
+
+    // A run of 32 characters gets a faster reader, and is given back by the units that can follow it. Under iu and iv
+    // that has to know every character that folds to a member. The subject is a digit, forty times the unit, and the
+    // tail, in which a lone surrogate is escaped: an attribute cannot hold one.
+    [Theory]
+    [InlineData("[а-я]+ё!", "i,iu,iv", "п", "ё!", "1:42")]
+    [InlineData("[а-я]+ё!", "i,iu,iv", "П", "xё!", "")]
+    [InlineData("([а-яё]+)Ё!", "i,iu,iv", "ё", "!", "1:41 1:39")]
+    [InlineData(",?я+ё?!", "i,iu,iv", "Яя", "Ё!", "1:82")]
+    [InlineData("[а-я]+(?=ё)", "i,iu,iv", "п", "Ёx", "1:40")]
+    [InlineData("(я+)(я{3})$", "i,iu,iv", "яЯ", "", "1:80 1:77 78:3")]
+    [InlineData("я{2,35}я!", "i,iu,iv", "я", "!", "5:37")]
+    [InlineData("я{40}", "i,iu,iv", "я", "яя", "1:40")]
+    [InlineData("(?:[а-я]+[!?])+x", "i,iu,iv", "п", "!П?x", "1:44")]
+    [InlineData("[а-я]+[]|ё", "i,iu,iv", "п", "ё", "41:1")]
+    [InlineData("я+ё", ",u,v", "я", "яё", "1:42")]
+    [InlineData("([а-я]+)(ё|я!)", ",u,v", "я", "!", "1:41 1:39 40:2")]
+    [InlineData("[α-ω]+Σ1", "i,iu,iv", "σ", "ς1", "1:42")]
+    [InlineData("σ+x", "i,iu,iv", "Σσς", "x", "1:121")]
+    [InlineData("(ς+)Σ$", "i,iu,iv", "σς", "", "1:80 1:79")]
+    [InlineData("k+!", "iu,iv", "kK\u212A", "!", "1:121")]
+    [InlineData("k+!", "i", "kK\u212A", "k!", "121:2")]
+    [InlineData("[a-z]+k!", "iu,iv", "p", "\u212A!", "1:42")]
+    [InlineData("[a-z]+k!", "i", "p", "\u212A!", "")]
+    [InlineData("[a-z]+!", "iu,iv", "k\u212Aſ", "!", "1:121")]
+    [InlineData("s+t", "iu,iv", "sSſ", "t", "1:121")]
+    [InlineData("s+t", "i", "sSſ", "st", "121:2")]
+    [InlineData("[a-r]+s!", "iu,iv", "p", "ſ!", "1:42")]
+    [InlineData("[\\u017f]+t", "iu,iv", "s", "t", "1:41")]
+    [InlineData("ß+!", "iu,iv", "ßẞ", "!", "1:81")]
+    [InlineData("ß+!", "i", "ßẞ", "ß!", "81:2")]
+    [InlineData("[а-я]+ẞ!", "iu,iv", "п", "ß!", "1:42")]
+    [InlineData("i+!", "i,iu,iv", "iİ", "iı!", "")]
+    [InlineData("[^i]+!", "i,iu,iv", "İı", "I!", "")]
+    [InlineData("[а-я]+ı!", "i,iu,iv", "п", "i!", "")]
+    [InlineData("\\u{42f}+\\u{1f600}", "iu,iv", "я", "x😀", "")]
+    [InlineData("\\u{42f}+\\u{1f600}", "iu,iv", "я", "😀", "1:42")]
+    [InlineData("[𐐀-𐐧]+!", "iu,iv", "𐐨𐐀", "!", "1:161")]
+    [InlineData("([𐐀-𐐧]+)𐐨!", "iu,iv", "𐐀", "!", "1:81 1:78")]
+    [InlineData("𐐀+𐐨", "iu,iv", "𐐨", "x", "1:80")]
+    [InlineData("[^x]+😀!", "iu,iv", "a😀", "!", "0:122")]
+    [InlineData("[^\\d\\u{1f601}]{2,}ÿ", "iu,iv", "яa", "Ÿ", "1:81")]
+    [InlineData("([^x]+)\\ude00", "u,v,iu,iv", "я", "😀", "")]
+    [InlineData("([^x]+)\\ud83d$", "u,v,iu,iv", "я", "\\ud83d", "0:42 0:41")]
+    [InlineData("([^x]+)\\ude00", "i", "я", "😀", "0:43 0:42")]
+    [InlineData("[^\\ud83d]+😀", "iu,iv", "я", "\\ud83d😀", "")]
+    [InlineData("[^\\w\\ud800\\udc00]*ς\\ud800\\udc00", "i", "ж", "Σ𐀀", "1:43")]
+    [InlineData("(\\p{L}+)\\u{2028}", "u,v,iu,iv", "二", "\u2028", "1:41 1:40")]
+    [InlineData("(\\p{L}+)\\u{2028}", "u,v,iu,iv", "二", "1\u2028", "")]
+    [InlineData("\\P{Lu}+Я", "iu,iv", "1", "я", "0:42")]
+    [InlineData("[\\W]+k", "iu,iv", "-", "\u212A", "1:41")]
+    public void ALongRunMatchesWhatAShortOneDoes(string pattern, string flags, string unit, string tail, string expected) =>
+        AssertGroups(pattern, flags, "1" + string.Concat(Enumerable.Repeat(unit, 40)) + System.Text.RegularExpressions.Regex.Unescape(tail), expected);
+
+    // One pattern keeps the bitmaps of at most sixteen classes, so the last two of these are read without one.
+    [Fact]
+    public void APatternWithManyLongRunsReadsEveryClass()
+    {
+        var letters = Enumerable.Range(0x430, 18).Select(c => (char)c).ToArray();
+        var pattern = string.Join('-', letters.Select(c => $"[{c}ё]+")) + "!";
+        var input = string.Join('-', letters.Select(c => new string(char.ToUpperInvariant(c), 40)));
+        AssertGroups(pattern, "iu,iv", input + "!", $"0:{input.Length + 1}");
+        AssertGroups(pattern, "iu,iv", input + "?", "");
     }
 }
